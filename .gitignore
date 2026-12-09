@@ -1,0 +1,39 @@
+# dependencies / build output
+node_modules/
+dist/
+web/.vite/
+web/node_modules/.vite/
+
+# Blender: build output (renders, .blend, bake logs) and backups; regenerate with rebuild_and_bake.bat
+out/
+*.blend1
+*.blend@
+*.blend
+!refs/**/*.blend
+
+# Python
+__pycache__/
+*.pyc
+
+# transfer archives, logs, temp
+*.tgz
+*.zip
+*.log
+*.tmp
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# local settings and secrets (never commit)
+.claude/settings.local.json
+.env
+.env.*
+
+# reference photos stay on this computer only (some are downloaded from the web, watermarked, or show
+# people): the public repo keeps just the list of sources
+refs/*
+!refs/web_sources.md

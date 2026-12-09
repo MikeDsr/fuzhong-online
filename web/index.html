@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>附中校园</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="loading" class="screen">
+    <div class="card">
+      <h1>附中校园</h1>
+      <p class="sub">正在加载校园…</p>
+      <div class="bar"><div id="loadbar"></div></div>
+      <p id="loadtext" class="hint">0%</p>
+    </div>
+  </div>
+
+  <div id="start" class="screen hidden">
+    <div class="card">
+      <h1>附中校园</h1>
+      <p class="sub">漫游模式 · 校门</p>
+      <button id="startbtn">进入校园</button>
+      <div class="keys desktop-only">
+        <span><b>W A S D</b> 移动</span><span><b>鼠标</b> 转视角</span><span><b>Shift</b> 跑</span>
+        <span><b>空格</b> 跳</span><span><b>E</b> 开/关门</span><span><b>V</b> 切换视角</span><span><b>M</b> 地图</span>
+        <span><b>Esc</b> 暂停</span>
+      </div>
+      <p class="hint touch-only">左下摇杆移动，右侧滑动转视角</p>
+    </div>
+  </div>
+
+  <div id="hud" class="hidden">
+    <div id="prompt" class="hidden"></div>
+    <div id="fps"></div>
+    <div id="minimap-wrap" class="hidden"><canvas id="minimap"></canvas><span class="desktop-only">M 地图</span></div>
+    <div id="fullmap" class="hidden"><canvas id="fullmap-canvas"></canvas><p>按 M 或点击关闭</p></div>
+    <div id="touchui" class="touch-only">
+      <div id="stick"><div id="knob"></div></div>
+      <button id="btn-jump" class="tbtn">跳</button>
+      <button id="btn-use" class="tbtn hidden">开门</button>
+      <button id="btn-view" class="tbtn">视角</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

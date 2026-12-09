@@ -1,0 +1,126 @@
+/** Keyboard + mouse (pointer lock) + touch (virtual stick, drag-to-look, buttons). */
+export interface Frame {
+  moveX: number; // strafe  -1..1
+  moveY: number; // forward -1..1
+  run: boolean;
+  lookDX: number; // pixels since last frame
+  lookDY: number;
+  jump: boolean; // edge-triggered
+  use: boolean;
+  toggleView: boolean;
+}
+
+export const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+
+export class Input {
+  private keys = new Set<string>();
+  private lookDX = 0;
+  private lookDY = 0;
+  private jump = false;
+  private use = false;
+  private toggleView = false;
+  private stick = { x: 0, y: 0, id: -1, cx: 0, cy: 0 };
+  private lookTouch = { id: -1, x: 0, y: 0 };
+  enabled = false;
+  onPause: () => void = () => {};
+
+  constructor(private canvas: HTMLCanvasElement) {
+    addEventListener('keydown', (e) => {
+      if (!this.enabled) return;
+      this.keys.add(e.code);
+      if (e.code === 'Space') { this.jump = true; e.preventDefault(); }
+      if (e.code === 'KeyE') this.use = true;
+      if (e.code === 'KeyV') this.toggleView = true;
+    });
+    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('blur', () => this.keys.clear());
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement !== canvas) return;
+      this.lookDX += e.movementX;
+      this.lookDY += e.movementY;
+    });
+    canvas.addEventListener('click', () => {
+      if (this.enabled && !isTouch && document.pointerLockElement !== canvas) this.lock();
+    });
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement !== canvas && this.enabled && !isTouch) this.onPause();
+    });
+    if (isTouch) this.setupTouch();
+  }
+
+  lock() {
+    if (!isTouch) this.canvas.requestPointerLock?.();
+  }
+
+  private setupTouch() {
+    const stickEl = document.getElementById('stick')!;
+    const knob = document.getElementById('knob')!;
+    const R = 55;
+    stickEl.addEventListener('pointerdown', (e) => {
+      const r = stickEl.getBoundingClientRect();
+      this.stick.id = e.pointerId;
+      this.stick.cx = r.left + r.width / 2;
+      this.stick.cy = r.top + r.height / 2;
+      stickEl.setPointerCapture(e.pointerId);
+      move(e);
+    });
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== this.stick.id) return;
+      let dx = e.clientX - this.stick.cx;
+      let dy = e.clientY - this.stick.cy;
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx *= R / d; dy *= R / d; }
+      this.stick.x = dx / R;
+      this.stick.y = -dy / R;
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    };
+    stickEl.addEventListener('pointermove', move);
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== this.stick.id) return;
+      this.stick.id = -1; this.stick.x = this.stick.y = 0;
+      knob.style.transform = '';
+    };
+    stickEl.addEventListener('pointerup', end);
+    stickEl.addEventListener('pointercancel', end);
+
+    // drag anywhere on the canvas to look
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.lookTouch.id !== -1) return;
+      this.lookTouch = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.lookTouch.id) return;
+      this.lookDX += (e.clientX - this.lookTouch.x) * 1.6;
+      this.lookDY += (e.clientY - this.lookTouch.y) * 1.6;
+      this.lookTouch.x = e.clientX; this.lookTouch.y = e.clientY;
+    });
+    const lend = (e: PointerEvent) => { if (e.pointerId === this.lookTouch.id) this.lookTouch.id = -1; };
+    this.canvas.addEventListener('pointerup', lend);
+    this.canvas.addEventListener('pointercancel', lend);
+
+    const btn = (id: string, fn: () => void) =>
+      document.getElementById(id)!.addEventListener('pointerdown', (e) => { e.preventDefault(); fn(); });
+    btn('btn-jump', () => (this.jump = true));
+    btn('btn-use', () => (this.use = true));
+    btn('btn-view', () => (this.toggleView = true));
+  }
+
+  frame(): Frame {
+    const k = this.keys;
+    let mx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    let my = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    let run = k.has('ShiftLeft') || k.has('ShiftRight');
+    if (this.stick.id !== -1) {
+      mx = this.stick.x; my = this.stick.y;
+      run = Math.hypot(mx, my) > 0.95;
+    }
+    const f: Frame = {
+      moveX: mx, moveY: my, run,
+      lookDX: this.lookDX, lookDY: this.lookDY,
+      jump: this.jump, use: this.use, toggleView: this.toggleView,
+    };
+    this.lookDX = this.lookDY = 0;
+    this.jump = this.use = this.toggleView = false;
+    return f;
+  }
+}

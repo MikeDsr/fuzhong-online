@@ -1,0 +1,397 @@
+"""South end of the campus (owner photos, in chat): 南门, the name stone inside it, and the 体育馆 with the
+bridge from its 2nd floor to the sports ground.
+
+南门 (from the street): a tall portal clad in pinkish-beige stone slabs. Two massive pillars with dark
+granite plinths and bronze lanterns frame the main opening; across it a white lintel with a row of
+stepped white fins above, downlights in its soffit. On the attic, gold characters 西北師範大學附屬中學 and
+the round school badge (copied from the photo). Side passages under white flat canopies; lower guard
+rooms at both ends (seen from the track). A brown retractable gate with two control posts.
+Inside, facing the gate: a long sandy boulder with the gold name 西北师范大学附属中学 on a paved plaza.
+
+体育馆 (from the track): dark red walls with rows of windows, tall white round columns on the field
+side under a thin flat roof that overhangs a lot (white fascia panels, a steel space frame under it), a
+red stair tower pierced by small square holes at the south-east corner, a long stair up along the
+facade (right of the colonnade) to the 2nd floor, and (owner) a bridge from the 2nd floor across
+玄风桥路 to the sports ground that you can walk over.
+
+GUESSES: every size (the photos give proportions only), the guard rooms, what the gate's back looks
+like up close, the bridge's position/width/roof (no photo of it), the 2nd-floor level (+5.3 m over the
+gym's ground; owner: the bridge is higher than first built), the gym's other three sides. Fonts: 华文楷体 for the gate (华文行楷 has no traditional
+characters), 华文行楷 for the stone. The gym and the bridge stand on the low level, so they are built
+after terrain.apply() with absolute heights.
+"""
+import math
+import bpy
+from mathutils import Vector
+import plaza
+import sports
+from cbuild import MB, mat, text_obj
+
+D = plaza.D
+plaza.TEX_SIZE.update({'gate_stone': 2.4, 'gym_tower': 3.0, 'school_badge': 1.0})
+F_KAI = r'C:\Windows\Fonts\STKAITI.TTF'
+F_XK = r'C:\Windows\Fonts\STXINGKA.TTF'
+
+
+def _m(name, *a, **k):
+    return bpy.data.materials.get(name) or mat(name, *a, **k)
+
+
+def materials():
+    return {
+        'stone': plaza.detail_mat('gate_stone', 0.6),
+        'white': _m('gate_white_stone', (0.70, 0.69, 0.66), rough=0.5, var=0.3, var_scale=3, dark=0.9),
+        'granite': _m('black_granite', (0.012, 0.012, 0.014), rough=0.22, spec=0.35, var=0.7, var_scale=45,
+                      dark=2.6, rough_var=0.06),
+        'gold': _m('gold_leaf', (0.80, 0.55, 0.18), rough=0.25, metal=1.0),   # lit live in the web (a baked metal is black)
+        'bronze': _m('lantern_bronze', (0.35, 0.22, 0.08), rough=0.35, metal=0.9),
+        'glow': _m('lantern_glass', (0.85, 0.65, 0.30), rough=0.4),
+        'dark': _m('downlight_dark', (0.05, 0.05, 0.05), rough=0.4),
+        'brown': _m('retract_gate_brown', (0.10, 0.06, 0.04), rough=0.4, metal=0.6),
+        'grey': _m('metal_gray', (0.35, 0.36, 0.37), metal=0.6, rough=0.4),
+        'glass': _m('glass_dark', (0.02, 0.03, 0.035), rough=0.05, spec=0.9),
+        'boulder': _m('name_boulder', (0.30, 0.235, 0.165), rough=0.9, var=0.7, var_scale=1.2, dark=0.7,
+                      bump=0.5, bump_scale=5),
+        'gymwall': _m('gym_wall', (0.28, 0.12, 0.08), rough=0.75, var=0.4, var_scale=1, dark=0.85),
+        'tower': plaza.detail_mat('gym_tower', 0.8),
+        'col': _m('gym_column', (0.72, 0.72, 0.70), rough=0.5, var=0.2, var_scale=2, dark=0.9),
+        'fascia': _m('gym_fascia', (0.75, 0.76, 0.76), rough=0.35, metal=0.4),
+        'frame': _m('space_frame', (0.62, 0.63, 0.64), rough=0.4, metal=0.6),
+        'roof': _m('roof_concrete', (0.22, 0.215, 0.20), rough=0.9, var=0.5, var_scale=0.3, dark=0.8),
+        'winframe': _m('window_frame', (0.62, 0.63, 0.62), metal=0.3, rough=0.4),
+        'conc': _m('bridge_concrete', (0.42, 0.41, 0.39), rough=0.85, var=0.4, var_scale=1, dark=0.85),
+        'steel': _m('rail_steel', (0.55, 0.56, 0.57), rough=0.35, metal=0.8),
+        'plinth': _m('plinth_stone', (0.30, 0.29, 0.27), rough=0.7, var=0.5, var_scale=4, dark=0.8),
+    }
+
+
+class Frame:
+    """Local frame: s along u, t along n (horizontal), z up."""
+
+    def __init__(self, c, u, n, z0=0.0):
+        self.c = Vector((c[0], c[1], z0))
+        self.u = Vector((u[0], u[1], 0)).normalized()
+        self.n = Vector((n[0], n[1], 0)).normalized()
+        self.flip = self.u.cross(self.n).z < 0         # left-handed frame: reverse windings
+
+    def __call__(self, s, t, z):
+        return self.c + self.u * s + self.n * t + Vector((0, 0, z))
+
+    def box(self, mb, s0, t0, z0, s1, t1, z1, m=0):
+        """Oriented box (6 quads, outward normals)."""
+        s0, s1 = sorted((s0, s1))
+        t0, t1 = sorted((t0, t1))
+        z0, z1 = sorted((z0, z1))
+        P = [self(s, t, z) for z in (z0, z1) for t in (t0, t1) for s in (s0, s1)]
+        bm = mb.bm
+        vs = [bm.verts.new(p) for p in P]
+        for q in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+            f = bm.faces.new([vs[i] for i in (q[::-1] if self.flip else q)])
+            f.material_index = m
+        return vs
+
+    def yaw(self):
+        return math.atan2(self.u.y, self.u.x)
+
+
+# ---------------------------------------------------------------- 南门
+def south_gate(C, M):
+    g = D['nanmen']
+    F = Frame(g['c'], g['u'], g['n'])
+    d = g['d'] / 2
+    mb = MB('nanmen', [M['stone'], M['white'], M['granite'], M['dark'], M['glass']], C)
+    H, LZ = 11.6, 6.8                                   # attic top, lintel underside
+    # pillars and wings, s ranges
+    F.box(mb, -12.5, -d, 0.0, -9.7, d, H)              # left block (side passage cut below)
+    F.box(mb, 9.7, -d, 0.0, 12.5, d, H)
+    F.box(mb, -9.7, -d, 0.0, -6.5, d, H)               # inner pillars
+    F.box(mb, 6.5, -d, 0.0, 9.7, d, H)
+    F.box(mb, -6.5, -d, LZ + 0.8, 6.5, d, H)           # attic over the opening
+    F.box(mb, -17.0, -d + 0.4, 0.0, -12.5, d - 0.4, 5.6)   # guard rooms (lower wings)
+    F.box(mb, 12.5, -d + 0.4, 0.0, 17.0, d - 0.4, 5.6)
+    for sg in (-1, 1):
+        # pilasters on both faces of the inner pillars, granite plinths
+        for tt in (d, -d):
+            o = 0.45 if tt > 0 else -0.45
+            F.box(mb, sg * 9.3 if sg < 0 else 6.9, tt, 0.0, sg * 6.9 if sg < 0 else 9.3, tt + o, LZ + 1.9)
+            F.box(mb, sg * 9.4 if sg < 0 else 6.8, tt, 0.0, sg * 6.8 if sg < 0 else 9.4, tt + o * 1.15, 1.6, 2)
+        # side passage: dark opening, white canopy
+        s0, s1 = (-11.6, -9.7) if sg < 0 else (9.7, 11.6)
+        for tt in (d + 0.01, -d - 0.01):
+            F.box(mb, s0, tt - 0.02, 0.0, s1, tt + 0.02, 5.5, 4)
+        F.box(mb, -17.3 if sg < 0 else 9.7, -d - 1.4, 5.6, -9.7 if sg < 0 else 17.3, d + 1.4, 6.0, 1)
+        # guard-room door + windows (street side; GUESS)
+        F.box(mb, sg * 15.6 - 0.6, d - 0.38, 0.0, sg * 15.6 + 0.6, d - 0.36, 2.4, 4)
+    # lintel + fins + soffit downlights
+    F.box(mb, -6.5, -d - 0.25, LZ, 6.5, d + 0.25, LZ + 0.8, 1)
+    for i in range(12):
+        s = -6.05 + i * 1.1
+        hgt = 1.0 + 0.45 * (i % 2)
+        for tt in (d + 0.25, -d - 0.25):
+            o = 0.3 if tt > 0 else -0.3
+            F.box(mb, s - 0.18, tt - o, LZ + 0.8, s + 0.18, tt, LZ + 0.8 + hgt, 1)
+            F.box(mb, s - 0.18, tt - o * 0.5, LZ + 0.8 + hgt, s + 0.18, tt, LZ + 1.05 + hgt, 1)
+    for i in range(4):
+        for tt in (-1.4, 1.4):
+            p = F(-4.5 + i * 3.0, tt, LZ - 0.01)
+            mb.cyl(p, p + Vector((0, 0, 0.02)), 0.22, 3, seg=12)
+    plaza.detail_uv(mb)
+    mb.finish(recalc=False)
+    # lanterns on the street faces of the pilasters
+    ln = MB('nanmen_lanterns', [M['bronze'], M['glow']], C)
+    for s in (-9.45, 9.45):
+        p = F(s, d + 0.7, 5.3)
+        ln.cyl(p, p + Vector((0, 0, 1.0)), 0.17, 1, seg=12)
+        ln.cyl(p - Vector((0, 0, 0.06)), p, 0.2, 0, seg=12)
+        ln.cyl(p + Vector((0, 0, 1.0)), p + Vector((0, 0, 1.12)), 0.21, 0, seg=12)
+        ln.bar(p + Vector((0, 0, 0.5)) - F.n * 0.25, p + Vector((0, 0, 0.5)), 0.04, 0.04, 0)
+    ln.finish(recalc=False)
+    # name + badge on the attic (street side), copied from the photo
+    yaw = F.yaw()
+    # seen from the street +s is on the left: badge left, name to its right (photo)
+    p = F(-1.0, d + 0.03, 9.7)
+    text_obj('nanmen_name', '西北師範大學附屬中學', F_KAI, 1.7, p, (math.pi / 2, 0, yaw + math.pi),
+             M['gold'], C, extrude=0.04)
+    b = MB('nanmen_badge', [sports.panel_mat('school_badge')], C)
+    bc = F(9.0, d + 0.05, 9.75)
+    bm = b.bm
+    uvl = bm.loops.layers.uv.new('detail')
+    ring = [bm.verts.new(bc + F.u * (0.85 * math.cos(a)) + Vector((0, 0, 0.85 * math.sin(a))))
+            for a in [2 * math.pi * k / 32 for k in range(32)]]
+    f = bm.faces.new(ring)
+    for lp, k in zip(f.loops, range(32)):
+        a = 2 * math.pi * k / 32
+        lp[uvl].uv = (0.5 + 0.5 * math.cos(a), 0.5 + 0.5 * math.sin(a))
+    if f.normal.dot(F.n) < 0:
+        f.normal_flip()
+    b.finish(recalc=False)
+    # retractable gate: left half drawn across, right half folded at the pillar; control posts
+    rg = MB('nanmen_retract', [M['brown'], M['grey']], C)
+    tt = d - 1.0
+    s = -6.3
+    while s < -0.3:
+        rg.bar(F(s, tt, 0.12), F(s + 0.35, tt, 1.55), 0.04, 0.04, 0)
+        rg.bar(F(s + 0.35, tt, 0.12), F(s, tt, 1.55), 0.04, 0.04, 0)
+        s += 0.35
+    F.box(rg, -6.4, tt - 0.05, 1.5, -0.3, tt + 0.05, 1.6, 0)
+    F.box(rg, -6.4, tt - 0.05, 0.08, -0.3, tt + 0.05, 0.16, 0)
+    F.box(rg, 5.0, tt - 0.25, 0.08, 6.4, tt + 0.25, 1.6, 0)
+    for s in (-0.25, 0.6):
+        F.box(rg, s - 0.2, tt - 0.15, 0.0, s + 0.2, tt + 0.15, 1.25, 1)
+    rg.finish(recalc=False)
+
+
+def name_stone(C, M):
+    """Long boulder facing the gate, gold 西北师范大学附属中学 on its flattened face (photo)."""
+    import random
+    from mathutils import noise
+    import bmesh
+    g, st = D['nanmen'], D['name_stone']
+    F = Frame(st['c'], g['u'], g['n'])
+    L, Hs = st['len'], st['h']
+    mb = MB('name_stone', [M['boulder']], C)
+    res = bmesh.ops.create_icosphere(mb.bm, subdivisions=4, radius=1.0)
+    for v in res['verts']:
+        p = v.co.copy()
+        k = 1.0 + 0.2 * noise.noise(p * 1.7 + Vector((3, 1, 7))) + 0.07 * noise.noise(p * 5.0)
+        s, t, z = p.x * k * L / 2, p.y * k * 0.85, max(0.0, p.z * k + 0.35) * Hs / 1.35
+        z *= 1.0 - 0.35 * max(0.0, abs(p.x)) ** 2                    # lower at the ends, ridge in the middle
+        if t > 0.42:                                                 # flattened face toward the gate
+            t = 0.42 + (t - 0.42) * 0.15
+        v.co = F(s, t, z - 0.05)
+    for f in mb.bm.faces:
+        f.smooth = True
+    mb.finish()
+    p = F(0.0, 0.53, Hs * 0.5)
+    text_obj('name_stone_text', '西北师范大学附属中学', F_XK, 0.78, p, (math.pi / 2, 0, F.yaw() + math.pi),
+             M['gold'], C, extrude=0.015)
+
+
+# ---------------------------------------------------------------- 体育馆 + bridge (after terrain.apply)
+def gym(C, M, b, zb):
+    pts = [Vector((x, y, 0)) for x, y in b['polygon']]
+    br = D['gym_bridge']
+    f0, f1 = Vector((*br['face'][0], 0)), Vector((*br['face'][1], 0))
+    v = (f1 - f0).normalized()
+    out = Vector((br['u'][0], br['u'][1], 0))
+    F = Frame(f0, v, out, zb)                          # s along the east face (N -> S), t out to the field
+    Lf = (f1 - f0).length
+    H, ZR = 13.0, 12.2                                 # roof top, underside of the overhang
+    mb = MB('gym', [M['gymwall'], M['plinth'], M['roof'], M['glass'], M['winframe'], M['fascia'], M['col'],
+                    M['tower']], C)
+    n = len(pts)
+    ctr = sum(pts, Vector()) / n
+    bm = mb.bm
+
+    def wall(a, c, z0, z1, m):
+        q = [Vector((a.x, a.y, zb + z0)), Vector((c.x, c.y, zb + z0)), Vector((c.x, c.y, zb + z1)),
+             Vector((a.x, a.y, zb + z1))]
+        f = bm.faces.new([bm.verts.new(p) for p in q])
+        f.material_index = m
+        mid = (a + c) / 2
+        if f.normal.dot(mid - ctr) < 0:
+            f.normal_flip()
+
+    for i in range(n):
+        a, c = pts[i], pts[(i + 1) % n]
+        wall(a, c, -0.3, 0.6, 1)
+        wall(a, c, 0.6, H, 0)
+        L = (c - a).length
+        if L < 6:
+            continue
+        u = (c - a) / L
+        o = Vector((u.y, -u.x, 0))
+        if o.dot(a - ctr) < 0:
+            o = -o
+        k = int((L - 3) // 4.2)
+        for j in range(k):                             # two rows of windows: 1F, 2F (owner: the gym has 2 floors)
+            s = (L - k * 4.2) / 2 + j * 4.2 + 0.4
+            for z0, z1 in ((1.3, 3.7), (6.4, 10.9)):   # owner: two storeys (a tall hall upstairs)
+                p0, p1 = a + u * s + o * 0.03, a + u * (s + 3.4) + o * 0.03
+                q = [Vector((p0.x, p0.y, zb + z0)), Vector((p1.x, p1.y, zb + z0)), Vector((p1.x, p1.y, zb + z1)),
+                     Vector((p0.x, p0.y, zb + z1))]
+                f = bm.faces.new([bm.verts.new(p) for p in q])
+                f.material_index = 3
+                if f.normal.dot(o) < 0:
+                    f.normal_flip()
+                for m_ in range(4):                    # mullions
+                    pm = a + u * (s + m_ * 3.4 / 3) + o * 0.06
+                    mb.box(pm.x - 0.04, pm.y - 0.04, zb + z0, pm.x + 0.04, pm.y + 0.04, zb + z1, 4)
+                mb.bar(a + u * s + o * 0.06 + Vector((0, 0, zb + (z0 + z1) / 2)),
+                       a + u * (s + 3.4) + o * 0.06 + Vector((0, 0, zb + (z0 + z1) / 2)), 0.06, 0.06, 4)
+    # roof: slab with a deep overhang on the field side (east), 1 m elsewhere
+    roof = []
+    for p in pts:
+        rel = p - ctr
+        q = p + rel.normalized() * 1.0
+        if (p - f0).dot(out) > -1.0:                   # the two east corners
+            q = q + out * 4.0
+        roof.append(q)
+    rb = [bm.verts.new(Vector((q.x, q.y, zb + H + 0.4))) for q in roof]
+    f = bm.faces.new(rb)
+    f.material_index = 2
+    if f.normal.z < 0:
+        f.normal_flip()
+    rr = [bm.verts.new(Vector((q.x, q.y, zb + ZR))) for q in roof]
+    f = bm.faces.new(rr)
+    f.material_index = 5
+    if f.normal.z > 0:
+        f.normal_flip()
+    for i in range(n):                                 # white fascia band, vertical seams
+        a, c = roof[i], roof[(i + 1) % n]
+        q = [Vector((a.x, a.y, zb + ZR)), Vector((c.x, c.y, zb + ZR)), Vector((c.x, c.y, zb + H + 0.4)),
+             Vector((a.x, a.y, zb + H + 0.4))]
+        f = bm.faces.new([bm.verts.new(p) for p in q])
+        f.material_index = 5
+        if f.normal.dot((a + c) / 2 - ctr) < 0:
+            f.normal_flip()
+        L = (c - a).length
+        u = (c - a) / L
+        o = Vector((u.y, -u.x, 0))
+        if o.dot(a - ctr) < 0:
+            o = -o
+        for k in range(1, int(L / 1.2)):
+            p = a + u * (k * L / int(L / 1.2)) + o * 0.02
+            mb.box(p.x - 0.03, p.y - 0.03, zb + ZR, p.x + 0.03, p.y + 0.03, zb + H + 0.4, 5)
+    # colonnade on the field side (white round columns up to the overhang)
+    for s in (6.0, 12.5, 19.0, 25.5, 32.0):
+        p = F(s, 3.6, 0.0)
+        mb.cyl(p - Vector((0, 0, 0.3)), p + Vector((0, 0, ZR)), 0.42, 6, seg=16)
+    # red stair tower, south-east corner, slanted top, pierced pattern
+    F.box(mb, Lf - 6.2, -0.1, -0.3, Lf - 0.2, 3.0, 9.6, 7)
+    top = [F(Lf - 6.2, -0.1, 12.0), F(Lf - 0.2, -0.1, 12.0), F(Lf - 0.2, 3.0, 9.6), F(Lf - 6.2, 3.0, 9.6)]
+    tc = F(Lf - 3.2, 1.4, 10.0)
+    for poly in ([F(Lf - 6.2, -0.1, 9.6), F(Lf - 6.2, 3.0, 9.6), F(Lf - 6.2, -0.1, 12.0)],
+                 [F(Lf - 0.2, -0.1, 9.6), F(Lf - 0.2, 3.0, 9.6), F(Lf - 0.2, -0.1, 12.0)],
+                 top, [F(Lf - 6.2, -0.1, 9.6), F(Lf - 0.2, -0.1, 9.6), F(Lf - 0.2, -0.1, 12.0), F(Lf - 6.2, -0.1, 12.0)]):
+        f = bm.faces.new([bm.verts.new(p) for p in poly])
+        f.material_index = 7
+        f.normal_update()
+        if f.normal.dot(f.calc_center_median() - tc) < 0:
+            f.normal_flip()
+    plaza.detail_uv(mb)
+    mb.finish(recalc=False)
+    # space frame under the east overhang
+    sf = MB('gym_space_frame', [M['frame']], C)
+    g = 2.0
+    ns = int(Lf / g)
+    for i in range(ns + 1):
+        for j in range(3):
+            a = F(i * g, j * g, ZR - 0.05)
+            if i < ns:
+                sf.bar(a, F((i + 1) * g, j * g, ZR - 0.05), 0.06, 0.06)
+            if j < 2:
+                sf.bar(a, F(i * g, (j + 1) * g, ZR - 0.05), 0.06, 0.06)
+    for i in range(ns):
+        for j in range(2):
+            c = F((i + 0.5) * g, (j + 0.5) * g, ZR - 1.2)
+            for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                sf.bar(c, F((i + di) * g, (j + dj) * g, ZR - 0.05), 0.05, 0.05)
+            if i < ns - 1:
+                sf.bar(c, F((i + 1.5) * g, (j + 0.5) * g, ZR - 1.2), 0.05, 0.05)
+            if j < 1:
+                sf.bar(c, F((i + 0.5) * g, (j + 1.5) * g, ZR - 1.2), 0.05, 0.05)
+            sf.sphere(c, 0.08, 0, seg=6)
+    sf.finish(recalc=False)
+    return F
+
+
+def bridge(C, M, F, zb):
+    """Bridge from the gym's 2nd floor (zb + 5.3) across 玄风桥路 to the sports ground; field-side steps; the
+    long stair from the road up along the facade; a roof over the bridge (廊桥)."""
+    br = D['gym_bridge']
+    z = br['z']                                        # deck top (absolute) = 2nd floor
+    w, L, run = br['w'], br['len'], br['run']
+    B = Frame(br['s0'], br['u'], br['v'])              # s out to the field, t along the facade (south +)
+    F = Frame(F.c, F.u, F.n, 0.0)                      # the gym's facade frame, absolute heights
+    mb = MB('gym_bridge', [M['conc'], M['steel'], M['glass'], M['roof'], M['col']], C)
+    hw = w / 2
+    B.box(mb, -0.3, -hw, z - 0.7, L, hw, z, 0)         # deck + girder
+    nf = br['field_steps']
+    rise = z / nf                                      # down to the field (z = 0)
+    for k in range(nf):
+        B.box(mb, L + k * run, -hw, -0.1, L + (k + 1) * run, hw, z - (k + 1) * rise, 0)
+    # landing in front of the door, the long stair down to the road (south, along the facade)
+    zr = zb
+    nr = br['road_steps']
+    rr = (z - zr) / nr
+    F.box(mb, 1.3, 0.0, zr - 0.3, 5.0, 2.8, z, 0)
+    for k in range(nr):
+        F.box(mb, 5.0 + k * run, 0.2, zr - 0.3, 5.0 + (k + 1) * run, 2.6, z - (k + 1) * rr, 0)
+    F.box(mb, 1.8, -0.06, z, 3.4, 0.02, z + 2.6, 2)    # 2nd-floor door (dark glass)
+    # railings
+    def rail(p0, p1, z0, z1):
+        n = max(1, round((p1 - p0).length / 1.5))
+        for i in range(n + 1):
+            q = p0.lerp(p1, i / n)
+            zz = z0 + (z1 - z0) * i / n
+            mb.cyl(Vector((q.x, q.y, zz)), Vector((q.x, q.y, zz + 1.1)), 0.025, 1, seg=6)
+        for h in (0.5, 1.1):
+            mb.cyl(Vector((p0.x, p0.y, z0 + h)), Vector((p1.x, p1.y, z1 + h)), 0.025 if h < 1 else 0.032, 1, seg=6)
+    for side in (-1, 1):
+        rail(B(3.0 if side > 0 else 0.3, side * (hw - 0.05), 0), B(L, side * (hw - 0.05), 0), z, z)
+        rail(B(L, side * (hw - 0.05), 0), B(L + nf * run, side * (hw - 0.05), 0), z, 0.0)
+    rail(F(5.0, 2.55, 0), F(5.0 + nr * run, 2.55, 0), z, zr)
+    rail(F(3.9, 2.75, 0), F(5.0, 2.75, 0), z, z)          # landing edge between the bridge and the stair
+    # roof on slim posts (GUESS: 廊桥 = covered bridge)
+    for s in [0.6 + i * (L - 1.2) / 3 for i in range(4)]:
+        for side in (-1, 1):
+            p = B(s, side * (hw - 0.12), z)
+            mb.cyl(p, p + Vector((0, 0, 2.7)), 0.06, 4, seg=8)
+    B.box(mb, 0.0, -hw - 0.25, z + 2.7, L + 0.3, hw + 0.25, z + 2.86, 3)
+    mb.finish()
+
+
+def build_static(M0, C):
+    """Gate + stone: built on z = 0 like everything else; terrain.apply() lowers them."""
+    M = materials()
+    south_gate(C, M)
+    name_stone(C, M)
+
+
+def build_low(M0, C, site, zb):
+    """Gym + bridge, absolute heights (after terrain.apply)."""
+    M = materials()
+    b = next(b for b in site['buildings'] if b['id'] == 'gym')
+    F = gym(C, M, b, zb)
+    bridge(C, M, F, zb)
