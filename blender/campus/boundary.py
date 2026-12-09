@@ -87,15 +87,19 @@ def runs(boundary, buildings, roads=()):
         if south:                                  # owner: in line with the 南门's outer face (2.1 m inside
             a, b = a + nin * SOUTH_IN, b + nin * SOUTH_IN   # the red line), not a second layer behind it
             d = b - a
+        # street sides: a building set back up to REACH from the line is the edge (by the north gate). Neighbour
+        # sides: only a building standing at the line; a walkable gap behind it is closed along the line
+        # (owner: the open strip south of the 餐厅 must be walled and joined to the wall further on)
+        probes = (1, 2.5, 4, 5.5, 7, 8.5, REACH) if kind == 'fence' else (1, 2.0)
         k = max(1, int(L / STEP))
         free, road = [], []
         for j in range(k + 1):
             p = a + d * (j / k)
-            cov = _near_building(p, polys) or any(_pip(p + nin * t, poly) for t in (1, 2.5, 4, 5.5, 7, 8.5, REACH)
-                                                  for poly in polys)
+            cov = _near_building(p, polys) or any(_pip(p + nin * t, poly) for t in probes for poly in polys)
             if north and GATE_N[0] < p.x < GATE_N[1]:
                 cov = True
-            on_road = any(_pip(p, rp) for rp in rpolys)            # a road runs out here: leave it open
+            on_road = False   # (no road crosses the red line: the gates have their own openings; owner: the
+                              # stretch west of the 南门 must be closed too)
             free.append(not cov and not on_road)
             road.append(on_road)
         j = 0

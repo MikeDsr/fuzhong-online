@@ -29,7 +29,11 @@ Thumbs.db
 desktop.ini
 
 # local settings and secrets (never commit)
-.claude/settings.local.json
+.claude/
+
+# notes for the AI assistant (local only)
+CLAUDE.md
+AGENTS.md
 .env
 .env.*
 

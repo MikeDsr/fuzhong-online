@@ -99,10 +99,21 @@ def _cut(bm, segs, cliffs):
             verts = list({v for f in faces for v in f.verts})
             bmesh.ops.bisect_plane(bm, geom=faces + edges + verts, plane_co=(ax, ay, 0.0), plane_no=(nx, ny, 0.0),
                                    dist=1e-5)
-    # tear the ground apart along the retaining walls
+    # tear the ground apart along the retaining walls. The walls come in <= 2 m pieces (layout_plaza judges
+    # the neighbour every 2 m); join collinear touching pieces first, or a long ground edge lying on the
+    # line is in no single piece and stays joined (owner: a sheet rising south of the volleyball courts)
+    lines = []
     for c in cliffs:
-        ax, ay = c['a']
-        bx, by = c['b']
+        a, b = list(c['a']), list(c['b'])
+        if lines:
+            pa, pb = lines[-1]
+            ux, uy = pb[0] - pa[0], pb[1] - pa[1]
+            if (abs(pb[0] - a[0]) < 1e-3 and abs(pb[1] - a[1]) < 1e-3 and
+                    abs(ux * (b[1] - a[1]) - uy * (b[0] - a[0])) < 1e-3 * math.hypot(ux, uy) * math.hypot(b[0] - a[0], b[1] - a[1]) + 1e-9):
+                lines[-1] = (pa, b)
+                continue
+        lines.append((a, b))
+    for (ax, ay), (bx, by) in lines:
         L = math.hypot(bx - ax, by - ay)
         ux, uy = (bx - ax) / L, (by - ay) / L
         on = []
@@ -266,7 +277,22 @@ def walls(C, boundary, fence_lines):
     r = MB('terrain_rails', steel, C)
     bnd = np.array(boundary, float)
     fences = [(Vector(a), Vector(b)) for a, b in fence_lines]
+    # one wall per straight run: join the <= 2 m pieces back while the neighbours and the side stay the same
+    # (both sides are planes, so the ends carry the heights). As 2 m boxes the walls baked into a patchwork
+    # of tiny atlas islands with odd tints (owner: the concrete walls and steps looked strange)
+    runs = []
     for c in CLIFFS:
+        if runs:
+            p = runs[-1]
+            ux, uy = p['b'][0] - p['a'][0], p['b'][1] - p['a'][1]
+            vx, vy = c['b'][0] - c['a'][0], c['b'][1] - c['a'][1]
+            if (abs(p['b'][0] - c['a'][0]) < 1e-3 and abs(p['b'][1] - c['a'][1]) < 1e-3 and p['zones'] == c['zones']
+                    and abs(p['n'][0] - c['n'][0]) < 1e-3 and abs(p['n'][1] - c['n'][1]) < 1e-3
+                    and abs(ux * vy - uy * vx) < 1e-3 * math.hypot(ux, uy) * math.hypot(vx, vy)):
+                runs[-1] = dict(p, b=c['b'], top=[p['top'][0], c['top'][1]], bot=[p['bot'][0], c['bot'][1]])
+                continue
+        runs.append(dict(c))
+    for c in runs:
         a, b, n = Vector(c['a']), Vector(c['b']), Vector(c['n'])
         drop = max(c['top'][0] - c['bot'][0], c['top'][1] - c['bot'][1])
         small = drop < 0.4
