@@ -396,9 +396,12 @@ def _gpt(a, b):
     return (_gc[0] + _gu[0] * a + _gn[0] * b, _gc[1] + _gu[1] * a + _gn[1] * b)
 
 
-NAME_STONE = {'c': [round(v, 3) for v in _gpt(0.0, -14.0)], 'len': 9.6, 'h': 2.5}      # GUESS distance
-nanmen_plaza = Polygon([_gpt(-16, -2.5), _gpt(16, -2.5), _gpt(16, -21.5), _gpt(-16, -21.5)])
-stone_bed = Polygon([_gpt(-9, -16.6), _gpt(9, -16.6), _gpt(9, -19.6), _gpt(-9, -19.6)])     # hedge bed behind it
+NS_SHIFT = 8.0        # owner (2026-12-12): the stone and its lawn stand well further north (into the campus). GUESS: 8 m
+NAME_STONE = {'c': [round(v, 3) for v in _gpt(0.0, -14.0 - NS_SHIFT)], 'len': 9.6, 'h': 2.5}
+# the paved plaza reaches as far behind the lawn as before
+nanmen_plaza = Polygon([_gpt(-16, -2.5), _gpt(16, -2.5), _gpt(16, -21.5 - NS_SHIFT), _gpt(-16, -21.5 - NS_SHIFT)])
+stone_bed = Polygon([_gpt(-9, -16.6 - NS_SHIFT), _gpt(9, -16.6 - NS_SHIFT), _gpt(9, -19.6 - NS_SHIFT),
+                     _gpt(-9, -19.6 - NS_SHIFT)])     # hedge bed behind it
 walk = walk.union(nanmen_plaza.difference(stone_bed))
 lawn.append(stone_bed)
 # the display boards seen on the south fence are left out (owner: no display boards in the game)
@@ -438,8 +441,13 @@ COURTS = [{'kind': 'basketball', 'c': [-110.5, 102.5], 'w': 14.0, 'l': 26.0},
 for cx_ in (-120.5, -134.5):
     for cy_ in (133.0, 160.0):
         COURTS.append({'kind': 'volleyball', 'c': [cx_, cy_], 'w': 9.0, 'l': 18.0})
-court_pad = unary_union([box(c['c'][0] - c['w'] / 2 - 1.5, c['c'][1] - c['l'] / 2 - 1.5,
-                             c['c'][0] + c['w'] / 2 + 1.5, c['c'][1] + c['l'] / 2 + 1.5) for c in COURTS])
+# owner (2026-12-12): two badminton courts on the open ground south of the volleyball courts, in line with
+# them; their pads the same size as the volleyball pads (12 x 21 m). GUESS: the exact spot
+for cx_ in (-120.5, -134.5):
+    COURTS.append({'kind': 'badminton', 'c': [cx_, 187.0], 'w': 6.1, 'l': 13.4, 'pad': [12.0, 21.0]})
+court_pad = unary_union([box(c['c'][0] - c.get('pad', [c['w'] + 3.0])[0] / 2, c['c'][1] - c.get('pad', [0, c['l'] + 3.0])[1] / 2,
+                             c['c'][0] + c.get('pad', [c['w'] + 3.0])[0] / 2, c['c'][1] + c.get('pad', [0, c['l'] + 3.0])[1] / 2)
+                         for c in COURTS])
 
 # ---------------------------------------------------------------- terrain (owner, 2026-12)
 # Two levels, ~2.5 m apart: the low part is the south gate, 城固路, the gym, the south end of 和平门路 and the
@@ -477,7 +485,19 @@ def r2_west(y):
 # owner: the 园子 has no retaining wall towards the gym: its south part slopes down naturally to the
 # road round the gym. GUESS: the slope is the last 10 m before the road (the pond stays level).
 G_SLOPE = 10.0
-_xr = mr(g_n(mr(200.0) + 8.6)) + 8.6                 # main road west edge, where the garden's foot meets it
+def _on_road_west(c0, cx):
+    """Exact point where the main road's west edge x = mr(y) + 8.6 meets the line y = c0 + cx * x (both
+    are straight). The garden slope's corners must lie exactly on the ramp's edge: found by a single
+    substitution they missed it by under a millimetre, and that hair-thin sliver between the two outlines
+    tore the ground into a dark vertical sheet beside the 玄风桥路 ramp (owner: a strange wall)."""
+    # x = -2.14 + 0.028 (y - 35.5) + 8.6 ; y = c0 + cx x
+    x = (-2.14 - 0.028 * 35.5 + 8.6 + 0.028 * c0) / (1.0 - 0.028 * cx)
+    return x, c0 + cx * x
+
+
+_GN0, _GNX = 203.9 - 0.1547 * 19.0, 0.1547                # g_n(x) = _GN0 + _GNX x
+_xr, _yr = _on_road_west(_GN0, _GNX)                     # main road west edge, where the garden's foot meets it
+_xg, _yg = _on_road_west(_GN0 - G_SLOPE, _GNX)            # ... where the top of the garden slope meets it
 _xw = 90.44                                          # R2 west edge at the garden's foot
 
 
@@ -493,11 +513,14 @@ def _r2_at_top():
 
 
 _xt, _yt = _r2_at_top()
-GSLOPE = Polygon([(mr(g_top(11.0)) + 8.6, g_top(mr(g_top(11.0)) + 8.6)), (_xt, _yt), (_xw, g_n(_xw)), (_xr, g_n(_xr))])
+GSLOPE = Polygon([(_xg, _yg), (_xt, _yt), (_xw, g_n(_xw)), (_xr, _yr)])
+# the ramp's west edge carries both corners as vertices, so the outlines share them exactly
+R1 = Polygon([(mr(163.0), 163.0), (mr(205.0), 205.0), (mr(205.0) + 8.6, 205.0), (_xr, _yr), (_xg, _yg),
+              (mr(163.0) + 8.6, 163.0)])
 _k = DROP / G_SLOPE
 GSLOPE_PLANE = [round(_k * (g_n(0.0) - G_SLOPE), 5), round(_k * 0.1547, 6), round(-_k, 6)]   # z = a + bx x + by y
 LOW = Polygon([(-460.0, 118.0), (R3_X[0], 118.0), (R3_X[0], 148.0), (R3_X[1], 148.0), (R3_X[1], FENCE_S),
-               (mr(FENCE_S), FENCE_S), (mr(205.0), 205.0), (mr(205.0) + 8.6, 205.0), (_xr, g_n(_xr)),
+               (mr(FENCE_S), FENCE_S), (mr(205.0), 205.0), (mr(205.0) + 8.6, 205.0), (_xr, _yr),
                (_xw, g_n(_xw)), (bnd_x(240) - 7.0, 240.0), (bnd_x(240) + 3.0, 240.0), (460.0, 240.0), (460.0, 700.0),
                (-460.0, 700.0)])
 TERRAIN = [
@@ -572,6 +595,33 @@ for _c in cliffs():                                   # the zone outlines can sh
     if all(tuple(sorted((tuple(o['a']), tuple(o['b'])))) != _key for o in CLIFFS):
         CLIFFS.append(_c)
 
+# No walls on these ramp sides (owner 2026-12-11: the 和平门路 ramp on the gym side, the foot of the 玄风桥路
+# ramp on the garden side). There the ramp and its neighbour are both slopes that cross, so a wall came out as triangles that
+# flip sides (seen from one side only). Instead the neighbour's ground leans into the ramp over SOFT_W metres
+# (terrain.heights): no wall, no tear, no gap. The other sides keep their real retaining walls (玄风桥路 under
+# the fence of the sports ground, 和平门路 along the boundary wall).
+SOFT_W = 2.5
+# (owner, same day: only the broken pieces. The 玄风桥路 ramp keeps its solid garden-side wall where the garden
+# is level; only its foot, where the ramp crosses the garden slope, loses the triangle pieces.)
+# (owner, same day: only the broken pieces; then the bank at the foot of the 玄风桥路 ramp baked with jagged
+# lawn edges, so that ramp is exactly as in v1.0.0 again)
+SOFT_SIDES = {'ramp_heping': lambda x, other: x < 94.6}  # east side (gym); the west side is the boundary wall
+SOFT = []
+for _c in list(CLIFFS):
+    _r = [z for z in _c['zones'] if z in SOFT_SIDES]
+    _mx = (_c['a'][0] + _c['b'][0]) / 2
+    if not _r:
+        continue
+    _other = [z for z in _c['zones'] if z != _r[0]][0]
+    if not SOFT_SIDES[_r[0]](_mx, _other):
+        continue
+    CLIFFS.remove(_c)
+    (_ax, _ay), (_bx, _by) = _c['a'], _c['b']
+    _L = math.hypot(_bx - _ax, _by - _ay)
+    _nx, _ny = (_by - _ay) / _L, -(_bx - _ax) / _L    # right-hand normal; zones = [left, right]
+    _s = 1.0 if _c['zones'][1] != _r[0] else -1.0     # point away from the ramp, into the neighbour
+    SOFT.append({'a': _c['a'], 'b': _c['b'], 'n': [round(_nx * _s, 4), round(_ny * _s, 4)], 'ramp': _r[0]})
+
 
 def polys_list(g):
     return [q for q in getattr(g, 'geoms', [g]) if q.area > 0.01]
@@ -605,6 +655,13 @@ for _y in list(range(90, 118, 6)) + list(range(155, 211, 6)):     # behind the b
     trees.append([_BR.choice(VARS['broad']), round(_x, 2), round(_yy, 2), round(_BR.uniform(0, 2 * math.pi), 3),
                   round(_BR.uniform(0.9, 1.1), 3)])
 
+# cedars along the 餐厅's west face (owner photo from the track, refs/canteen/canteen_from_track.png): own RNG,
+# so nothing above moves. GUESS: count and spacing
+_CR = random.Random(79)
+for _cy in (59.0, 64.5, 70.0, 75.5, 81.0):
+    trees.append([_CR.choice(VARS['cedar']), round(-107.0 + _CR.uniform(-0.4, 0.4), 2), round(_cy + _CR.uniform(-0.5, 0.5), 2),
+                  round(_CR.uniform(0, 2 * math.pi), 3), round(_CR.uniform(0.9, 1.08), 3)])
+
 data = {
     'roads': polys(roads),
     'wucai': polys(wucai),
@@ -634,9 +691,14 @@ data = {
     'nanmen': NANMEN, 'name_stone': NAME_STONE,
     'south_hedge': [poly_json(h) for h in SOUTH_HEDGE], 'gym_bridge': GYM_BRIDGE,
     'terrain': {'zones': [{'name': n, 'plane': pl, **poly_json(p)} for n, p, pl in TERRAIN], 'cliffs': CLIFFS,
+                'soft': SOFT, 'soft_w': SOFT_W,
                 # every zone + the rest of the world (upper level) as clean polygons, for the ground under it all
+                # (opened by 2 mm: the zones' shared edges differ by hairs, which left hair-thin spikes of
+                # the upper level along the 和平门路 ramp; ground_far made them a wire 14 cm under the upper
+                # level, in the air over the ramp: an invisible wall (owner 2026-12-12))
                 'far': [{'plane': [0.0, 0.0, 0.0], **poly_json(q)} for q in polys_list(
-                    box(-470.0, -350.0, 470.0, 710.0).difference(unary_union([p for _, p, _ in TERRAIN])))] +
+                    box(-470.0, -350.0, 470.0, 710.0).difference(unary_union([p for _, p, _ in TERRAIN]))
+                    .buffer(-0.002, join_style=2).buffer(0.002, join_style=2))] +
                        [{'plane': pl, **poly_json(p)} for n, p, pl in TERRAIN],
                 'drop': DROP, 'plat_h': PLAT_H},
     'sports_apron': polys(sports_apron),

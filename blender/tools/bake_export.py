@@ -200,6 +200,14 @@ def bake_texture_group(gname, objs):
         while len(o.data.uv_layers):
             o.data.uv_layers.remove(o.data.uv_layers[0])
         o.data.uv_layers.new(name='bake')
+    img = bpy.data.images.new(f'bake_{gname}', RES, RES, alpha=False, float_buffer=True)
+    for o in parts:                       # square target active before unwrapping (see bake_light_group)
+        for m in o.data.materials:
+            nt = m.node_tree
+            n = nt.nodes.get('BAKE_TARGET') or nt.nodes.new('ShaderNodeTexImage')
+            n.name = 'BAKE_TARGET'
+            n.image = img
+            nt.nodes.active = n
     select_only(parts)
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
@@ -207,14 +215,6 @@ def bake_texture_group(gname, objs):
                              scale_to_bounds=True)
     bpy.ops.uv.pack_islands(margin=0.003, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
-    img = bpy.data.images.new(f'bake_{gname}', RES, RES, alpha=False, float_buffer=True)
-    for o in parts:
-        for m in o.data.materials:
-            nt = m.node_tree
-            n = nt.nodes.get('BAKE_TARGET') or nt.nodes.new('ShaderNodeTexImage')
-            n.name = 'BAKE_TARGET'
-            n.image = img
-            nt.nodes.active = n
     select_only(parts)
     bs.target = 'IMAGE_TEXTURES'
     bpy.ops.object.bake(type='COMBINED')
@@ -277,6 +277,16 @@ def bake_light_group(objs, name='light'):
         me.uv_layers.remove(uvl)
     lm = me.uv_layers.new(name='bake')
     me.uv_layers.active = lm
+    # the square bake image must be the materials' active image BEFORE unwrapping: smart_project and
+    # pack_islands correct the UVs for the active image's aspect, and with the 主席台 mural (6144x660) or a
+    # plaque active the whole light map came out squashed ~9x one way (owner: the 五城路 sign half black)
+    img = bpy.data.images.new(f'bake_{name}', RES, RES, alpha=False, float_buffer=True)
+    for m in me.materials:
+        nt = m.node_tree
+        n = nt.nodes.get('BAKE_TARGET') or nt.nodes.new('ShaderNodeTexImage')
+        n.name = 'BAKE_TARGET'
+        n.image = img
+        nt.nodes.active = n
     select_only([o])
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
@@ -287,13 +297,6 @@ def bake_light_group(objs, name='light'):
     bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.003, area_weight=0.0, scale_to_bounds=True)
     bpy.ops.uv.pack_islands(margin=0.003, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
-    img = bpy.data.images.new(f'bake_{name}', RES, RES, alpha=False, float_buffer=True)
-    for m in me.materials:
-        nt = m.node_tree
-        n = nt.nodes.get('BAKE_TARGET') or nt.nodes.new('ShaderNodeTexImage')
-        n.name = 'BAKE_TARGET'
-        n.image = img
-        nt.nodes.active = n
     bs.target = 'IMAGE_TEXTURES'
     bs.use_pass_color = False
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'})

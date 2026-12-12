@@ -59,13 +59,18 @@ export class World {
     this.scene.environmentIntensity = 0.12;
   }
 
-  async load(url: string, onProgress: (f: number) => void) {
+  /**
+   * dir: 'assets/campus' or 'assets/gate'. get(file) gives a file's bytes (src/loader.ts: all start-up
+   * downloads run side by side and feed one loading bar). onStage reports the steps after the download.
+   */
+  async load(dir: string, get: (rel: string) => Promise<ArrayBuffer>, onStage: (s: 'decode' | 'setup') => void = () => {}) {
     const draco = new DRACOLoader().setDecoderPath('./draco/');
     const loader = new GLTFLoader().setDRACOLoader(draco);
-    const gltf = await loader.loadAsync(url, (e) => {
-      if (e.total) onProgress(e.loaded / e.total);
-    });
-    const meta = await fetch(url.replace(/scene\.glb$/, 'bake.json')).then((r) => r.json()).catch(() => ({}));
+    const meta = await get(`${dir}/bake.json`)
+      .then((b) => JSON.parse(new TextDecoder().decode(b))).catch(() => ({}));
+    const glb = await get(`${dir}/scene.glb`);
+    onStage('decode');
+    const gltf = await loader.parseAsync(glb, `./${dir}/`);
     const s = Number(meta.hdrScale ?? 8);
     const hdr = new THREE.Color(s, s, s);
     // ground with a repeating detail texture: light map baked without albedo, on the 2nd UV set
@@ -73,7 +78,9 @@ export class World {
     const lmFiles: Record<string, string> = meta.lightMaps ?? (meta.lightMap ? { lbaked_light: meta.lightMap } : {});
     const lightMaps = new Map<string, THREE.Texture>();
     await Promise.all(Object.entries(lmFiles).map(async ([obj, file]) => {
-      const t = await new THREE.TextureLoader().loadAsync(url.replace(/scene\.glb$/, file));
+      const src = URL.createObjectURL(new Blob([await get(`${dir}/${file}`)], { type: 'image/webp' }));
+      const t = await new THREE.TextureLoader().loadAsync(src);
+      URL.revokeObjectURL(src);
       t.flipY = false;
       t.colorSpace = THREE.SRGBColorSpace;
       t.channel = 1;
@@ -87,6 +94,7 @@ export class World {
       }
       return null;
     };
+    onStage('setup');
     const root = gltf.scene;
     this.scene.add(root);
     root.updateMatrixWorld(true);

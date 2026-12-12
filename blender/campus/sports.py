@@ -310,8 +310,10 @@ def garden_pieces(C):
 
 # ---------------------------------------------------------------- courts (school map board)
 def courts(C):
-    """2 basketball + 4 volleyball courts east of the ground (board). GUESSES: green acrylic surface with
-    white lines, standard hoops and nets, sizes 14 x 26 / 9 x 18 m (the board is schematic)."""
+    """2 basketball + 4 volleyball courts east of the ground (board), 2 badminton courts south of them
+    (owner). GUESSES: green acrylic surface with white lines, standard hoops (glass boards on blue steel:
+    owner) and nets (cord meshes: black for volleyball and badminton, white for the hoops), sizes
+    14 x 26 / 9 x 18 / 6.1 x 13.4 m."""
     surf = mat('court_green', (0.05, 0.16, 0.09), rough=0.75, var=0.3, var_scale=1, dark=0.85)
     edge = mat('court_edge', (0.16, 0.06, 0.04), rough=0.8, var=0.3, var_scale=1, dark=0.85)
     white = mat('line_white', (0.80, 0.80, 0.78), rough=0.8)
@@ -336,7 +338,38 @@ def courts(C):
 
     gear = MB('court_gear', [mat('court_post', (0.08, 0.12, 0.30), rough=0.4, metal=0.5),
                              mat('backboard', (0.85, 0.86, 0.86), rough=0.3), mat('rim_orange', (0.75, 0.2, 0.03), rough=0.4),
-                             mat('net_dark', (0.03, 0.03, 0.03), rough=0.8)], C)
+                             mat('net_dark', (0.03, 0.03, 0.03), rough=0.8), mat('net_white', (0.82, 0.82, 0.80), rough=0.8),
+                             mat('clear_glass', (0.85, 0.92, 0.9), rough=0.02, transmission=1.0),
+                             mat('board_frame', (0.55, 0.57, 0.60), rough=0.35, metal=0.6)], C)
+
+    def cord_net(xa, xb, y, z0, z1, mesh=0.1, cord=0.006, mi=3):
+        """A net of thin cords (owner: real nets, not a solid dark sheet): squares of `mesh` metres."""
+        n = max(1, round((xb - xa) / mesh))
+        for i in range(n + 1):
+            xx = xa + (xb - xa) * i / n
+            gear.box(xx - cord / 2, y - cord / 2, z0, xx + cord / 2, y + cord / 2, z1, mi)
+        m = max(1, round((z1 - z0) / mesh))
+        for j in range(m + 1):
+            zz = z0 + (z1 - z0) * j / m
+            gear.box(xa, y - cord / 2, zz - cord / 2, xb, y + cord / 2, zz + cord / 2, mi)
+
+    def hoop_net(cx, cy, top, r_top=0.225, r_bot=0.15, depth=0.42, n=12, rows=4):
+        """Basketball net: white cords hanging from the rim in a diamond mesh, narrowing downwards."""
+        ring = []
+        for k in range(rows + 1):
+            t = k / rows
+            r = r_top + (r_bot - r_top) * t
+            z = top - depth * t
+            off = (k % 2) * math.pi / n
+            ring.append([Vector((cx + r * math.cos(2 * math.pi * i / n + off), cy + r * math.sin(2 * math.pi * i / n + off), z))
+                         for i in range(n)])
+        for k in range(rows):
+            for i in range(n):
+                a = ring[k][i]
+                for b in (ring[k + 1][i], ring[k + 1][(i - 1) % n] if k % 2 == 0 else ring[k + 1][(i + 1) % n]):
+                    gear.bar(a, b, 0.007, 0.007, 4)
+        for p, q in zip(ring[-1], ring[-1][1:] + ring[-1][:1]):          # bottom loop
+            gear.bar(p, q, 0.007, 0.007, 4)
     for c in D['courts']:
         (x, y), w, l = c['c'], c['w'], c['l']
         x0, x1, y0, y1 = x - w / 2, x + w / 2, y - l / 2, y + l / 2
@@ -353,19 +386,61 @@ def courts(C):
                 seg((x - 2.45, yb - e * 5.8), (x + 2.45, yb - e * 5.8))
                 arc(x, yb - e * 5.8, 1.8, (0 if e < 0 else math.pi), (math.pi if e < 0 else 2 * math.pi), 16)
                 arc(x, ry, 6.75, (0.1 if e < 0 else math.pi + 0.1), (math.pi - 0.1 if e < 0 else 2 * math.pi - 0.1), 40)
-                # hoop: post behind the end line, arm, backboard, rim, net
+                # hoop: post behind the end line, arm, backboard, rim, net (owner: a clear tempered-glass
+                # board with white lines on a blue steel frame; GUESS for the frame's shape, no photo):
+                # 1.80 x 1.05 board, bottom 2.90 m; white 5 cm border and the 0.59 x 0.45 m box whose base
+                # line is level with the top of the rim (FIBA)
                 py = yb + e * 1.0
-                gear.box(x - 0.1, py - 0.1, 0.0, x + 0.1, py + 0.1, 3.3, 0)
-                gear.bar(Vector((x, py, 3.2)), Vector((x, yb - e * 1.15, 3.2)), 0.08, 0.08, 0)
-                gear.box(x - 0.9, yb - e * 1.2 - 0.02, 2.9, x + 0.9, yb - e * 1.2 + 0.02, 3.95, 1)
+                by = yb - e * 1.2                                     # glass mid-plane
+                bk = by + e * 0.045                                   # steel frame behind the glass
+                gear.box(x - 0.1, py - 0.1, 0.0, x + 0.1, py + 0.1, 3.88, 0)
+                gear.bar(Vector((x, py, 3.80)), Vector((x, bk, 3.80)), 0.08, 0.08, 0)    # upper arm
+                gear.bar(Vector((x, py, 2.45)), Vector((x, bk, 3.05)), 0.07, 0.07, 0)    # lower strut
+                gear.bar(Vector((x, py, 3.80)), Vector((x, (py + bk) / 2, 2.75)), 0.05, 0.05, 0)  # brace
+                for sx in (-0.4, 0.4):
+                    gear.box(x + sx - 0.025, bk - 0.025, 2.97, x + sx + 0.025, bk + 0.025, 3.88, 0)
+                for zz in (3.05, 3.80):
+                    gear.box(x - 0.375, bk - 0.025, zz - 0.025, x + 0.375, bk + 0.025, zz + 0.025, 0)   # between the uprights
+                gear.box(x - 0.9, by - 0.009, 2.9, x + 0.9, by + 0.009, 3.95, 5)             # glass
+                fr, ft = 0.03, 0.022                                  # edge frame
+                for a0, a1, b0, b1 in ((-0.9, 0.9, 2.9, 2.9 + fr), (-0.9, 0.9, 3.95 - fr, 3.95),   # (no overlaps:
+                                       (-0.9, -0.9 + fr, 2.9 + fr, 3.95 - fr), (0.9 - fr, 0.9, 2.9 + fr, 3.95 - fr)):  # dark corners)
+                    gear.box(x + a0, by - ft, b0, x + a1, by + ft, b1, 6)
+                lw, lt = 0.05, 0.011                                  # white lines, on both faces
+
+                def line(a0, a1, b0, b1):
+                    gear.box(x + a0, by - lt, b0, x + a1, by + lt, b1, 4)
+                i0, i1, j0, j1 = -0.9 + fr, 0.9 - fr, 2.9 + fr, 3.95 - fr
+                for a0, a1, b0, b1 in ((i0, i1, j0, j0 + lw), (i0, i1, j1 - lw, j1),
+                                       (i0, i0 + lw, j0 + lw, j1 - lw), (i1 - lw, i1, j0 + lw, j1 - lw),
+                                       (-0.295, 0.295, 3.07 - lw, 3.07), (-0.295, 0.295, 3.52 - lw, 3.52),
+                                       (-0.295, -0.295 + lw, 3.07, 3.52 - lw), (0.295 - lw, 0.295, 3.07, 3.52 - lw)):
+                    line(a0, a1, b0, b1)
+                gear.box(x - 0.1, by - e * 0.009, 2.99, x + 0.1, ry + e * 0.2, 3.05, 2)       # rim bracket
                 gear.cyl((x, ry, 3.05), (x, ry, 3.07), 0.23, 2, seg=16)
-                gear.cyl((x, ry, 3.05), (x, ry, 2.65), 0.21, 3, seg=10, r2=0.14)
+                hoop_net(x, ry, 3.05)
+        elif c['kind'] == 'badminton':
+            # doubles court 6.1 x 13.4: singles sidelines 0.46 in, short service lines 1.98 from the net,
+            # doubles long service lines 0.76 inside the back lines, centre lines; net 1.55 m at the posts
+            for e in (-1, 1):
+                seg((x + e * (w / 2 - 0.46), y0), (x + e * (w / 2 - 0.46), y1))
+                seg((x0, y + e * 1.98), (x1, y + e * 1.98))
+                seg((x0, y + e * (l / 2 - 0.76)), (x1, y + e * (l / 2 - 0.76)))
+                seg((x, y + e * 1.98), (x, y + e * l / 2))
+                px = x + e * w / 2
+                gear.cyl((px, y, 0.0), (px, y, 1.55), 0.025, 0, seg=8)
+            gear.box(x - w / 2, y - 0.012, 1.48, x + w / 2, y + 0.012, 1.55, 4)       # white top band
+            cord_net(x - w / 2 + 0.03, x + w / 2 - 0.03, y, 0.79, 1.48, mesh=0.02 * 4, cord=0.004)
         else:
             for e in (-1, 1):
                 seg((x0, y + e * 3.0), (x1, y + e * 3.0))
                 px = x + e * (w / 2 + 0.6)
                 gear.cyl((px, y, 0.0), (px, y, 2.55), 0.045, 0, seg=8)
-            gear.box(x - w / 2 - 0.6, y - 0.015, 2.43, x + w / 2 + 0.6, y + 0.015, 2.5, 1)    # net top band
-            gear.box(x - w / 2 - 0.5, y - 0.005, 1.55, x + w / 2 + 0.5, y + 0.005, 2.43, 3)   # net (solid, dark)
+            gear.box(x - w / 2 - 0.5, y - 0.015, 2.43, x + w / 2 + 0.5, y + 0.015, 2.5, 4)    # white top band
+            gear.box(x - w / 2 - 0.5, y - 0.006, 1.535, x + w / 2 + 0.5, y + 0.006, 1.55, 4)  # white bottom tape
+            cord_net(x - w / 2 - 0.5, x + w / 2 + 0.5, y, 1.55, 2.43, mesh=0.1)               # black cord mesh
+            for e in (-1, 1):                                                                 # side tapes, antennas
+                gear.box(x + e * w / 2 - 0.025, y - 0.008, 1.55, x + e * w / 2 + 0.025, y + 0.008, 2.43, 4)
+                gear.cyl((x + e * w / 2, y, 1.55), (x + e * w / 2, y, 3.23), 0.005, 4, seg=6)
     ln.finish(recalc=False)
     gear.finish(recalc=False)

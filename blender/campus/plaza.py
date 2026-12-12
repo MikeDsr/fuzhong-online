@@ -163,8 +163,19 @@ def objects(M, C, granite):
     yellow = mat('road_yellow', (0.75, 0.5, 0.04), rough=0.6)
     bronze = mat('sculpture_bronze', (0.07, 0.06, 0.05), rough=0.4, metal=0.7)
     f = MB('plaza_furniture', [iron, green, lampglass, frame, panel, steel, yellow, bronze, granite], C)
+    # manholes: a flat cast-iron cover in its frame, textured (make_sports_tex.manhole; owner: not a black
+    # blob). A disc 6 mm above the paving with its own 0..1 picture UVs
+    TEX_SIZE.setdefault('manhole', 1.0)
+    mh = MB('plaza_manholes', [detail_mat('manhole', 0.6)], C)
+    uvl = mh.bm.loops.layers.uv.new('detail')
     for x, y in D['manholes']:
-        f.cyl((x, y, Z_PAVE), (x, y, Z_PAVE + 0.006), 0.36, mat=0, seg=24)
+        ring = [mh.bm.verts.new((x + 0.42 * math.cos(a), y + 0.42 * math.sin(a), Z_PAVE + 0.006))
+                for a in [2 * math.pi * k / 32 for k in range(32)]]
+        fc = mh.bm.faces.new(ring)
+        for lp, k in zip(fc.loops, range(32)):
+            a = 2 * math.pi * k / 32
+            lp[uvl].uv = (0.5 + 0.5 * math.cos(a), 0.5 + 0.5 * math.sin(a))
+    mh.finish(recalc=False)
     for x, y in D['lamps']:                                 # garden lamp: dark green pole, white globe
         f.cyl((x, y, 0.0), (x, y, 0.35), 0.11, mat=1, seg=12)
         f.cyl((x, y, 0.35), (x, y, 3.3), 0.055, mat=1, seg=12)

@@ -51,8 +51,8 @@ export class Minimap {
     this.fullWrap.addEventListener('pointerdown', () => this.toggle(false));
   }
 
-  async load(url = './assets/campus/map.json') {
-    this.data = await fetch(url).then((r) => r.json());
+  async load(data: Promise<any>) {
+    this.data = await data;
     const xs = this.data.boundary.map((p) => p[0]), ys = this.data.boundary.map((p) => p[1]);
     const m = 30;
     this.minX = Math.min(...xs) - m; this.maxX = Math.max(...xs) + m;

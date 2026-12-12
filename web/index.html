@@ -3,24 +3,26 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>附中校园</title>
+  <title>附中Online</title>
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
   <canvas id="game"></canvas>
 
-  <div id="loading" class="screen">
-    <div class="card">
-      <h1>附中校园</h1>
-      <p class="sub">正在加载校园…</p>
-      <div class="bar"><div id="loadbar"></div></div>
-      <p id="loadtext" class="hint">0%</p>
+  <div id="loading" class="screen intro">
+    <div class="intro-inner">
+      <h1 class="title"><span class="zh">附中</span><span class="en">Online</span></h1>
+      <p class="motto"><span>十里店南街21号，</span><span>因每一位风尘仆仆的附中人而闪耀</span></p>
+      <div class="load">
+        <div class="bar"><div id="loadbar"></div></div>
+        <div class="loadrow"><span id="loadtext">正在推开校门…</span><span id="loadpct">0%</span></div>
+      </div>
     </div>
   </div>
 
   <div id="start" class="screen hidden">
     <div class="card">
-      <h1>附中校园</h1>
+      <h1>附中<span class="en">Online</span></h1>
       <p class="sub">漫游模式 · 校门</p>
       <button id="startbtn">进入校园</button>
       <div class="keys desktop-only">

@@ -29,6 +29,29 @@ for _, ring, _, holes in ZONES:
             if math.hypot(*(b - a)) > 1e-4:
                 SEGS.append((float(a[0]), float(a[1]), float(b[0]), float(b[1])))
 CLIFFS = T['cliffs']
+
+# ramp sides without a wall (layout_plaza SOFT): the neighbour's ground leans into the ramp over SOFT_W
+# metres, from the ramp's own plane at the edge to the neighbour's level. Ground meshes are also cut at
+# W/2 and W from the edge so the bank has vertices to bend at.
+SOFT_W = float(T.get('soft_w', 2.5))
+_PLANES = {z['name']: z['plane'] for z in T['zones']}
+SOFT = []                     # (ax, ay, ux, uy, L, nx, ny, ramp plane), collinear pieces joined
+for c in T.get('soft', []):
+    (ax, ay), (bx, by) = c['a'], c['b']
+    L = math.hypot(bx - ax, by - ay)
+    ux, uy = (bx - ax) / L, (by - ay) / L
+    if SOFT:
+        p = SOFT[-1]
+        ex, ey = p[0] + p[2] * p[4], p[1] + p[3] * p[4]
+        if (abs(ex - ax) < 1e-3 and abs(ey - ay) < 1e-3 and abs(p[2] * uy - p[3] * ux) < 1e-4
+                and abs(p[5] - c['n'][0]) < 1e-3 and abs(p[6] - c['n'][1]) < 1e-3 and p[7] == _PLANES[c['ramp']]):
+            SOFT[-1] = (p[0], p[1], p[2], p[3], p[4] + L, p[5], p[6], p[7])
+            continue
+    SOFT.append((ax, ay, ux, uy, L, c['n'][0], c['n'][1], _PLANES[c['ramp']]))
+for ax, ay, ux, uy, L, nx, ny, _ in SOFT:
+    for k in (0.5, 1.0):
+        ox, oy = ax + nx * SOFT_W * k, ay + ny * SOFT_W * k
+        SEGS.append((ox, oy, ox + ux * L, oy + uy * L))
 RAILINGS = False    # owner (2026-12-06): no steel railings along the drops (ramp, courts, garden)
 
 
@@ -61,6 +84,20 @@ def heights(px, py):
         sel = idx[ins]
         h[sel] = pl[0] + pl[1] * px[sel] + pl[2] * py[sel]
         done[sel] = True
+    if SOFT:                  # banks beside the wall-less ramp sides (the nearest edge wins)
+        best = np.full(px.shape, np.inf)
+        bank = h.copy()
+        for ax, ay, ux, uy, L, nx, ny, pl in SOFT:
+            t = (px - ax) * ux + (py - ay) * uy
+            d = (px - ax) * nx + (py - ay) * ny
+            m = (t >= -1e-3) & (t <= L + 1e-3) & (d >= -1e-3) & (d < SOFT_W) & (d < best)
+            if not m.any():
+                continue
+            s = np.clip(d[m] / SOFT_W, 0.0, 1.0)
+            ramp = pl[0] + pl[1] * px[m] + pl[2] * py[m]
+            bank[m] = ramp + (h[m] - ramp) * s
+            best[m] = d[m]
+        h = bank
     return h
 
 
@@ -129,6 +166,42 @@ def _cut(bm, segs, cliffs):
                 on.append(e)
         if on:
             bmesh.ops.split_edges(bm, edges=on)
+
+
+def _drop_slivers(bm, cliffs):
+    """Remove flat ground faces that lie along a wall line with no width. Two outlines that share an edge
+    leave such faces between them; flat they are invisible, but their corners then take the heights of
+    both sides (or of neither) and stand up as a thin sheet above the wall (owner 2026-12-12: a pale
+    sliver along the 玄风桥路 ramp wall). Only faces whose every corner is on one wall line go."""
+    joined = []                       # the <= 2 m wall pieces joined into straight runs, as in _cut
+    for c in cliffs:
+        a, b = list(c['a']), list(c['b'])
+        if joined:
+            pa, pb = joined[-1]
+            ux, uy = pb[0] - pa[0], pb[1] - pa[1]
+            if (abs(pb[0] - a[0]) < 1e-3 and abs(pb[1] - a[1]) < 1e-3 and
+                    abs(ux * (b[1] - a[1]) - uy * (b[0] - a[0])) < 1e-3 * math.hypot(ux, uy) * math.hypot(b[0] - a[0], b[1] - a[1]) + 1e-9):
+                joined[-1] = (pa, b)
+                continue
+        joined.append((a, b))
+    lines = []
+    for (ax, ay), (bx, by) in joined:
+        L = math.hypot(bx - ax, by - ay)
+        if L > 1e-9:
+            lines.append((ax, ay, (bx - ax) / L, (by - ay) / L, L))
+    dead = []
+    for f in bm.faces:
+        zs = [v.co.z for v in f.verts]
+        if max(zs) - min(zs) > 0.01:
+            continue
+        for ax, ay, ux, uy, L in lines:
+            if all(abs((v.co.x - ax) * uy - (v.co.y - ay) * ux) < 3e-3 and
+                   -0.01 < (v.co.x - ax) * ux + (v.co.y - ay) * uy < L + 0.01 for v in f.verts):
+                dead.append(f)
+                break
+    if dead:
+        bmesh.ops.delete(bm, geom=dead, context='FACES')
+    return len(dead)
 
 
 def _probe_points(bm, cliffs):
@@ -214,7 +287,7 @@ def _island_probes(me, px, py):
 
 
 def apply(objects):
-    moved = cut = 0
+    moved = cut = slivers = 0
     for o in objects:
         if o.type == 'EMPTY':
             if o.instance_type == 'COLLECTION':
@@ -247,9 +320,11 @@ def apply(objects):
         bm.from_mesh(o.data)
         bm.normal_update()
         _cut(bm, segs, cl)
-        co, px, py = _probe_points(bm, cl)
         area = sum(f.calc_area() for f in bm.faces) or 1.0
         flat = sum(f.calc_area() for f in bm.faces if abs(f.normal.z) >= 0.5) / area
+        if flat > 0.6:                                 # ground only (never fences, nets, posts)
+            slivers += _drop_slivers(bm, cl)
+        co, px, py = _probe_points(bm, cl)
         bm.to_mesh(o.data)
         bm.free()
         if len(co):
@@ -263,7 +338,7 @@ def apply(objects):
             o.data.vertices.foreach_set('co', co.ravel())
             o.data.update()
         cut += 1
-    print(f'[terrain] {moved} objects moved, {cut} cut/displaced per vertex')
+    print(f'[terrain] {moved} objects moved, {cut} cut/displaced per vertex, {slivers} zero-width faces on wall lines removed')
 
 
 def walls(C, boundary, fence_lines):

@@ -385,6 +385,35 @@ def gym_tower(n=1024):
     save('gym_tower', rgb)
 
 
+def manhole():
+    """Round cast-iron manhole cover in a frame, seen from above (owner: not a black blob). Mapped 0..1 on a
+    disc: an outer frame ring, the cover with a rim, two lifting slots, concentric rings and a grid of
+    raised anti-slip studs. No lettering (nothing to copy from a photo). GUESS: the pattern."""
+    n = 512
+    y, x = (np.mgrid[0:n, 0:n] + 0.5) / n * 2 - 1
+    r = np.hypot(x, y)
+    base = 0.085 * (1 + 0.18 * noise(n, 6, 4))                     # dark grey iron, worn
+    rust = np.clip(noise(n, 3, 3) * 0.5 + 0.5, 0, 1) ** 4
+    v = base.copy()
+    v = np.where(r > 0.86, 0.13 * (1 + 0.1 * noise(n, 20, 2)), v)  # frame ring (lighter, worn)
+    v = np.where((r > 0.84) & (r < 0.87), 0.03, v)                  # gap between frame and cover
+    v = np.where((r > 0.78) & (r < 0.82), 0.16, v)                  # raised rim of the cover
+    for rr in (0.62, 0.45):                                         # concentric raised rings
+        v = np.where(np.abs(r - rr) < 0.018, 0.15, v)
+    g = 0.075                                                       # studs in the middle field
+    sx, sy = (x / g) % 1.0 - 0.5, (y / g) % 1.0 - 0.5
+    stud = (np.abs(sx) < 0.22) & (np.abs(sy) < 0.22) & (r < 0.40)
+    stud2 = (np.abs(sx) < 0.22) & (np.abs(sy) < 0.22) & (r > 0.48) & (r < 0.59)
+    v = np.where(stud | stud2, 0.155, v)
+    for sgn in (-1, 1):                                             # two lifting slots
+        slot = (np.abs(x - sgn * 0.70) < 0.035) & (np.abs(y) < 0.09)
+        v = np.where(slot, 0.012, v)
+    v = np.where(r > 1.0, 0.1, v)
+    rgb = v[..., None] * np.array([1.0, 0.98, 0.95])[None, None, :]
+    rgb = rgb * (1 - 0.35 * rust[..., None]) + rust[..., None] * np.array([0.09, 0.045, 0.02]) * 0.35
+    save('manhole', rgb)
+
+
 def plaque_hongyu():
     """鸿宇 plaque on the pavilion (photo): gold characters on a dark board. GUESS: the font (行楷)."""
     W, H = 900, 360
@@ -544,4 +573,5 @@ if __name__ == '__main__':
     gate_stone()
     gym_tower()
     plaque_hongyu()
+    manhole()
     school_badge()

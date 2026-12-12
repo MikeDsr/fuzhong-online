@@ -28,6 +28,7 @@ import teach_old
 import kejiguan
 importlib.reload(kejiguan)
 import girls_dorm
+import canteen
 importlib.reload(girls_dorm)
 import boundary
 importlib.reload(boundary)
@@ -66,7 +67,7 @@ TYPES = {
 }
 BUILDINGS = {   # id -> type (+ overrides). Anything not listed here is skipped.
     'bangonglou': ('teach', {}), 'dierketang': ('teach', {}), 'dorm2': ('dorm', {}), 'dorm1': ('dorm', {}),
-    'minzu_canting': ('hall', {}), 'xuesheng_canting': ('hall', {}),
+    # minzu_canting / xuesheng_canting (餐厅, 智慧餐饮文化中心) are modelled from photos: canteen.py
     # kejilou (科技馆) is modelled from photos: kejiguan.py; dorm16 (女生宿舍): girls_dorm.py
     # tushuguan (佳賢圖書館) is modelled from photos: library.py
     # old_teach6 / old_teach4 (教学楼) are modelled in detail from photos: teach_old.py
@@ -230,7 +231,7 @@ def building(M, C, b, kind, over):
         for f in range(1, floors):                      # floor-line bands
             z = 0.6 + f * fh
             obox(fr, a + d / 2 + nrm * 0.04, u, L + 0.08, 0.08, z - 0.09, z + 0.09, 2)
-        if L < t['sp']:
+        if L < t['sp'] or (t.get('skip_win') and t['skip_win'](a, c)):   # skip_win: a face built elsewhere
             continue
         k = int((L - 1.0) // t['sp'])
         ww = t['ww']
@@ -484,6 +485,9 @@ def main():
                                                         'floors': b['floors']}, 'teach', {})
         elif bid == 'dorm16':
             girls_dorm.build(M, C_b, b)
+        elif bid == 'xuesheng_canting':
+            mz = next(x for x in SITE['buildings'] if x['id'] == 'minzu_canting')
+            heights.update(canteen.build(M, C_b, building, b, mz))
         elif bid == 'nandamen':
             pass                                         # south.build_static
     teach_old.build(M, C_t)

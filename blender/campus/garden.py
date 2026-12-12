@@ -459,7 +459,7 @@ def pavilion(C, M):
     ys = y + ap * rc / Rb + 0.18
     sports.quad_uv(pl, [Vector((x - 0.6, ys, pz - 0.24)), Vector((x + 0.6, ys, pz - 0.24)),
                         Vector((x + 0.6, ys, pz + 0.24)), Vector((x - 0.6, ys, pz + 0.24))][::-1],
-                   [(1, 0), (0, 0), (0, 1), (1, 1)])
+                   [(1, 1), (0, 1), (0, 0), (1, 0)])        # top of the picture up (owner: 鸿宇 read mirrored)
     pl.finish(recalc=False)
     cb = MB('pavilion_couplets', [M['black']], C)
     for k in (1, 2):

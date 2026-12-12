@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { MeshBVH } from 'three-mesh-bvh';
 import type { Frame } from './input';
 import type { Collider } from './world';
+import { buildAvatar } from './avatar';
 
 const RADIUS = 0.28;
 const HEIGHT = 1.72;
@@ -13,56 +14,6 @@ const JUMP_V = 6.2;
 const STEP = 0.45;     // walk up kerbs and steps up to this height (the 主席台 tiers are 0.4 m)
 const STEP_N = 6;
 const WALKABLE = Math.cos(THREE.MathUtils.degToRad(50)); // steeper than this is a wall: you slide off it
-
-/** Original blocky student avatar in a blue-and-white school tracksuit. */
-function buildAvatar() {
-  const g = new THREE.Group();
-  const mat = (c: number) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, envMapIntensity: 1 });
-  const skin = mat(0xe8c4a2), blue = mat(0x0f3270), white = mat(0xf1f1ee), hair = mat(0x1b1612),
-    pants = mat(0x141c38), shoe = mat(0xeeeeee), eye = mat(0x1a1a1a);
-  const box = (w: number, h: number, d: number, m: THREE.Material) => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-    b.castShadow = true;
-    return b;
-  };
-  // limbs pivot at the top so they swing naturally
-  const limb = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, cuff?: THREE.Material) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, y, 0);
-    const b = box(w, h, d, m);
-    b.position.y = -h / 2;
-    pivot.add(b);
-    if (cuff) {
-      const c = box(w * 1.02, h * 0.18, d * 1.02, cuff);
-      c.position.y = -h * 0.91;
-      pivot.add(c);
-    }
-    g.add(pivot);
-    return pivot;
-  };
-  const legL = limb(0.2, 0.78, 0.22, pants, -0.11, 0.82, shoe);
-  const legR = limb(0.2, 0.78, 0.22, pants, 0.11, 0.82, shoe);
-  const torso = box(0.46, 0.62, 0.26, blue);
-  torso.position.y = 1.13;
-  const stripe = box(0.465, 0.2, 0.265, white);
-  stripe.position.y = 1.3;
-  const armL = limb(0.15, 0.62, 0.17, blue, -0.31, 1.42, skin);
-  const armR = limb(0.15, 0.62, 0.17, blue, 0.31, 1.42, skin);
-  const head = new THREE.Group();
-  head.position.y = 1.44;
-  const face = box(0.34, 0.34, 0.32, skin);
-  face.position.y = 0.17;
-  const hairTop = box(0.36, 0.1, 0.34, hair);
-  hairTop.position.y = 0.35;
-  const hairBack = box(0.36, 0.22, 0.06, hair);
-  hairBack.position.set(0, 0.24, 0.15);
-  const e1 = box(0.05, 0.05, 0.01, eye), e2 = box(0.05, 0.05, 0.01, eye);
-  e1.position.set(-0.08, 0.2, -0.161);
-  e2.position.set(0.08, 0.2, -0.161);
-  head.add(face, hairTop, hairBack, e1, e2);
-  g.add(torso, stripe, head);
-  return { group: g, legL, legR, armL, armR, head };
-}
 
 function blobShadow() {
   const c = document.createElement('canvas');

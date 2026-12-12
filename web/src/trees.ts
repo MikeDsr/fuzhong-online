@@ -17,8 +17,9 @@ import type { Collider } from './world';
 const TREE_GAIN = 0.9;
 const BARK_GAIN = 0.7;
 
-export async function loadTrees(scene: THREE.Scene, colliders: Collider[], base = './assets/') {
-  const data = await fetch(`${base}campus/trees.json`).then((r) => r.json()).catch(() => null);
+export async function loadTrees(scene: THREE.Scene, colliders: Collider[], get: (rel: string) => Promise<ArrayBuffer>) {
+  const data = await get('assets/campus/trees.json')
+    .then((b) => JSON.parse(new TextDecoder().decode(b))).catch(() => null);
   if (!data) return;
   const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('./draco/'));
   const byVariant = new Map<string, THREE.Matrix4[]>();
@@ -37,7 +38,7 @@ export async function loadTrees(scene: THREE.Scene, colliders: Collider[], base 
     }
   }
   await Promise.all([...byVariant.entries()].map(async ([v, mats]) => {
-    const gltf = await loader.loadAsync(`${base}trees/${v}.glb`);
+    const gltf = await loader.parseAsync(await get(`assets/trees/${v}.glb`), './assets/trees/');
     gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;

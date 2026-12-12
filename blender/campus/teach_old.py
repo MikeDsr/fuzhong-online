@@ -726,6 +726,10 @@ def bay(T, C, walls, trim, fr, cy, front):
     r0, z = FAN_R0, Z0
     for i in range(FAN_N):
         r1, z = r0 + FAN_STEP, z - FAN_RISE
+        # the lowest step came out at z = 0: level with the ground under the plaza paving and 3 cm below
+        # the paving itself, so it baked black (owner: a black ring round the steps). Keep it just above
+        # the paving (plaza.Z_PAVE = 0.03)
+        z = max(z, 0.045)
         annulus(p, c, r0 - 0.05, r1, z, 1, True, seg=64, a0=a0 - dl, a1=a1 + dl)
         tube(p, c, r1, max(0.0, z - FAN_RISE), z, 1, seg=64, a0=a0 - dl, a1=a1 + dl)
         r0 = r1

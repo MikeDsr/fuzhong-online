@@ -15,7 +15,7 @@ facade (right of the colonnade) to the 2nd floor, and (owner) a bridge from the 
 玄风桥路 to the sports ground that you can walk over.
 
 GUESSES: every size (the photos give proportions only), the guard rooms, what the gate's back looks
-like up close, the bridge's position/width/roof (no photo of it), the 2nd-floor level (+5.3 m over the
+like up close, the bridge's position/width (photo from 玄风桥路, 2026-12-11: arch, balustrade, no roof), the 2nd-floor level (+5.3 m over the
 gym's ground; owner: the bridge is higher than first built), the gym's other three sides. Fonts: 华文楷体 for the gate (华文行楷 has no traditional
 characters), 华文行楷 for the stone. The gym and the bridge stand on the low level, so they are built
 after terrain.apply() with absolute heights.
@@ -62,6 +62,8 @@ def materials():
         'conc': _m('bridge_concrete', (0.42, 0.41, 0.39), rough=0.85, var=0.4, var_scale=1, dark=0.85),
         'steel': _m('rail_steel', (0.55, 0.56, 0.57), rough=0.35, metal=0.8),
         'plinth': _m('plinth_stone', (0.30, 0.29, 0.27), rough=0.7, var=0.5, var_scale=4, dark=0.8),
+        'balu': _m('balustrade_stone', (0.56, 0.47, 0.44), rough=0.75, var=0.3, var_scale=3, dark=0.9),
+        'arch': _m('bridge_arch', (0.66, 0.66, 0.64), rough=0.8, var=0.3, var_scale=1.5, dark=0.9),
     }
 
 
@@ -259,24 +261,33 @@ def gym(C, M, b, zb):
                     mb.box(pm.x - 0.04, pm.y - 0.04, zb + z0, pm.x + 0.04, pm.y + 0.04, zb + z1, 4)
                 mb.bar(a + u * s + o * 0.06 + Vector((0, 0, zb + (z0 + z1) / 2)),
                        a + u * (s + 3.4) + o * 0.06 + Vector((0, 0, zb + (z0 + z1) / 2)), 0.06, 0.06, 4)
-    # roof: slab with a deep overhang on the field side (east), 1 m elsewhere
-    roof = []
+    # roof (owner photo from 玄风桥路, 2026-12-11): flat top behind a white fascia band; under the overhang a
+    # white soffit rises from the walls out to the fascia, with the steel space frame under it (deep on the
+    # field side, 1 m elsewhere). GUESS: the slope and the depths (the photo shows proportions only)
+    SLOPE = 0.25                                       # soffit rise per metre out from the wall (stays above
+                                                       # the 2nd-floor windows; the roof keeps its height)
+    roof, zin = [], []
     for p in pts:
         rel = p - ctr
         q = p + rel.normalized() * 1.0
         if (p - f0).dot(out) > -1.0:                   # the two east corners
             q = q + out * 4.0
         roof.append(q)
+        zin.append(ZR - (q - p).length * SLOPE)
     rb = [bm.verts.new(Vector((q.x, q.y, zb + H + 0.4))) for q in roof]
     f = bm.faces.new(rb)
     f.material_index = 2
     if f.normal.z < 0:
         f.normal_flip()
-    rr = [bm.verts.new(Vector((q.x, q.y, zb + ZR))) for q in roof]
-    f = bm.faces.new(rr)
-    f.material_index = 5
-    if f.normal.z > 0:
-        f.normal_flip()
+    for i in range(n):                                 # sloped soffit, facing down/out
+        j = (i + 1) % n
+        for tri in ((roof[i], roof[j], pts[j]), (roof[i], pts[j], pts[i])):
+            zz = [ZR if v in (roof[i], roof[j]) else (zin[j] if v is pts[j] else zin[i]) for v in tri]
+            f = bm.faces.new([bm.verts.new(Vector((v.x, v.y, zb + z_))) for v, z_ in zip(tri, zz)])
+            f.material_index = 5
+            f.normal_update()
+            if f.normal.z > 0:
+                f.normal_flip()
     for i in range(n):                                 # white fascia band, vertical seams
         a, c = roof[i], roof[(i + 1) % n]
         q = [Vector((a.x, a.y, zb + ZR)), Vector((c.x, c.y, zb + ZR)), Vector((c.x, c.y, zb + H + 0.4)),
@@ -293,10 +304,17 @@ def gym(C, M, b, zb):
         for k in range(1, int(L / 1.2)):
             p = a + u * (k * L / int(L / 1.2)) + o * 0.02
             mb.box(p.x - 0.03, p.y - 0.03, zb + ZR, p.x + 0.03, p.y + 0.03, zb + H + 0.4, 5)
-    # colonnade on the field side (white round columns up to the overhang)
-    for s in (6.0, 12.5, 19.0, 25.5, 32.0):
-        p = F(s, 3.6, 0.0)
-        mb.cyl(p - Vector((0, 0, 0.3)), p + Vector((0, 0, ZR)), 0.42, 6, seg=16)
+    # east overhang as a plane in the facade frame: soffit height at t metres out
+    east = [i for i, p in enumerate(pts) if (p - f0).dot(out) > -1.0]
+    De = sum((roof[i] - pts[i]).dot(out) for i in east) / len(east)
+    zW = sum(zin[i] for i in east) / len(east)
+
+    def soffit(t):
+        return zW + (ZR - zW) * min(max(t, 0.0), De) / De
+    # colonnade on the field side (white round columns up to the soffit)
+    for s_ in (6.0, 12.5, 19.0, 25.5, 32.0):
+        p = F(s_, 3.6, 0.0)
+        mb.cyl(p - Vector((0, 0, 0.3)), p + Vector((0, 0, soffit(3.6) + 0.05)), 0.42, 6, seg=16)
     # red stair tower, south-east corner, slanted top, pierced pattern
     F.box(mb, Lf - 6.2, -0.1, -0.3, Lf - 0.2, 3.0, 9.6, 7)
     top = [F(Lf - 6.2, -0.1, 12.0), F(Lf - 0.2, -0.1, 12.0), F(Lf - 0.2, 3.0, 9.6), F(Lf - 6.2, 3.0, 9.6)]
@@ -309,28 +327,46 @@ def gym(C, M, b, zb):
         f.normal_update()
         if f.normal.dot(f.calc_center_median() - tc) < 0:
             f.normal_flip()
+    # the same brick wedge at the north end (owner photo), upper floors only: it hangs above the bridge
+    # landing and runs up into the soffit. GUESS: its size and how low it comes
+    zw0, zo, zi, sw = 7.9, 10.6, 13.0, 7.0             # bottom (= top of the 2nd-floor door), top out / in, width
+    F.box(mb, 0.0, -0.1, zw0, sw, 2.6, zo, 7)
+    top = [F(0.0, -0.1, zi), F(sw, -0.1, zi), F(sw, 2.6, zo), F(0.0, 2.6, zo)]
+    tc = F(sw / 2, 1.2, 11.0)
+    for poly in ([F(0.0, -0.1, zo), F(0.0, 2.6, zo), F(0.0, -0.1, zi)],
+                 [F(sw, -0.1, zo), F(sw, 2.6, zo), F(sw, -0.1, zi)], top):
+        f = bm.faces.new([bm.verts.new(p) for p in poly])
+        f.material_index = 7
+        f.normal_update()
+        if f.normal.dot(f.calc_center_median() - tc) < 0:
+            f.normal_flip()
     plaza.detail_uv(mb)
     mb.finish(recalc=False)
-    # space frame under the east overhang
+    # space frame under the east overhang, following the sloped soffit
     sf = MB('gym_space_frame', [M['frame']], C)
     g = 2.0
     ns = int(Lf / g)
+    nt = max(1, int(De / g))
+    gt = De / nt
+
+    def zt(t, d=0.05):
+        return soffit(t) - d
     for i in range(ns + 1):
-        for j in range(3):
-            a = F(i * g, j * g, ZR - 0.05)
+        for j in range(nt + 1):
+            a = F(i * g, j * gt, zt(j * gt))
             if i < ns:
-                sf.bar(a, F((i + 1) * g, j * g, ZR - 0.05), 0.06, 0.06)
-            if j < 2:
-                sf.bar(a, F(i * g, (j + 1) * g, ZR - 0.05), 0.06, 0.06)
+                sf.bar(a, F((i + 1) * g, j * gt, zt(j * gt)), 0.06, 0.06)
+            if j < nt:
+                sf.bar(a, F(i * g, (j + 1) * gt, zt((j + 1) * gt)), 0.06, 0.06)
     for i in range(ns):
-        for j in range(2):
-            c = F((i + 0.5) * g, (j + 0.5) * g, ZR - 1.2)
+        for j in range(nt):
+            c = F((i + 0.5) * g, (j + 0.5) * gt, zt((j + 0.5) * gt, 1.1))
             for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1)):
-                sf.bar(c, F((i + di) * g, (j + dj) * g, ZR - 0.05), 0.05, 0.05)
+                sf.bar(c, F((i + di) * g, (j + dj) * gt, zt((j + dj) * gt)), 0.05, 0.05)
             if i < ns - 1:
-                sf.bar(c, F((i + 1.5) * g, (j + 0.5) * g, ZR - 1.2), 0.05, 0.05)
-            if j < 1:
-                sf.bar(c, F((i + 0.5) * g, (j + 1.5) * g, ZR - 1.2), 0.05, 0.05)
+                sf.bar(c, F((i + 1.5) * g, (j + 0.5) * gt, zt((j + 0.5) * gt, 1.1)), 0.05, 0.05)
+            if j < nt - 1:
+                sf.bar(c, F((i + 0.5) * g, (j + 1.5) * gt, zt((j + 1.5) * gt, 1.1)), 0.05, 0.05)
             sf.sphere(c, 0.08, 0, seg=6)
     sf.finish(recalc=False)
     return F
@@ -338,19 +374,40 @@ def gym(C, M, b, zb):
 
 def bridge(C, M, F, zb):
     """Bridge from the gym's 2nd floor (zb + 5.3) across 玄风桥路 to the sports ground; field-side steps; the
-    long stair from the road up along the facade; a roof over the bridge (廊桥)."""
+    long stair from the road up along the facade. Owner photo from 玄风桥路 (2026-12-11): a light concrete
+    arch spans the road under the deck, a stone balustrade (posts and panels) on both sides, no roof.
+    GUESS: the arch's exact span and rise, the balustrade's spacing."""
     br = D['gym_bridge']
     z = br['z']                                        # deck top (absolute) = 2nd floor
     w, L, run = br['w'], br['len'], br['run']
     B = Frame(br['s0'], br['u'], br['v'])              # s out to the field, t along the facade (south +)
     F = Frame(F.c, F.u, F.n, 0.0)                      # the gym's facade frame, absolute heights
-    mb = MB('gym_bridge', [M['conc'], M['steel'], M['glass'], M['roof'], M['col']], C)
+    mb = MB('gym_bridge', [M['arch'], M['steel'], M['glass'], M['balu']], C)
     hw = w / 2
     B.box(mb, -0.3, -hw, z - 0.7, L, hw, z, 0)         # deck + girder
     nf = br['field_steps']
     rise = z / nf                                      # down to the field (z = 0)
     for k in range(nf):
         B.box(mb, L + k * run, -hw, -0.1, L + (k + 1) * run, hw, z - (k + 1) * rise, 0)
+    # the arch over 玄风桥路: a solid spandrel under the deck with an elliptic opening, a pier at each end
+    sa, sb = 6.4, L                                    # springings (the road runs between them)
+    zr0, zc = zb, z - 0.75                             # road level, crown of the opening
+    sc, hs = (sa + sb) / 2, (sb - sa) / 2
+    prof = [(sa - 0.8, zr0 - 0.3), (sa, zr0 - 0.3)]
+    for k in range(25):
+        a = math.pi * k / 24
+        prof.append((sc - hs * math.cos(a), zr0 + (zc - zr0) * math.sin(a)))
+    prof += [(sb, zr0 - 0.3), (sb + 0.6, zr0 - 0.3), (sb + 0.6, z - 0.7), (sa - 0.8, z - 0.7)]
+    bm = mb.bm
+    for t0, t1 in ((-hw, hw),):
+        va = [bm.verts.new(B(s_, t0, z_)) for s_, z_ in prof]
+        vb = [bm.verts.new(B(s_, t1, z_)) for s_, z_ in prof]
+        fs = [bm.faces.new(va), bm.faces.new(list(reversed(vb)))]
+        for i in range(len(prof)):
+            j = (i + 1) % len(prof)
+            fs.append(bm.faces.new((va[i], vb[i], vb[j], va[j])))
+        for f_ in fs:
+            f_.material_index = 0
     # landing in front of the door, the long stair down to the road (south, along the facade)
     zr = zb
     nr = br['road_steps']
@@ -368,17 +425,23 @@ def bridge(C, M, F, zb):
             mb.cyl(Vector((q.x, q.y, zz)), Vector((q.x, q.y, zz + 1.1)), 0.025, 1, seg=6)
         for h in (0.5, 1.1):
             mb.cyl(Vector((p0.x, p0.y, z0 + h)), Vector((p1.x, p1.y, z1 + h)), 0.025 if h < 1 else 0.032, 1, seg=6)
+
+    def balustrade(s0, s1, t):
+        """Stone posts with caps, a panel and a top rail between them."""
+        n = max(1, round((s1 - s0) / 1.8))
+        for i in range(n + 1):
+            s_ = s0 + (s1 - s0) * i / n
+            B.box(mb, s_ - 0.12, t - 0.12, z, s_ + 0.12, t + 0.12, z + 1.12, 3)
+            B.box(mb, s_ - 0.16, t - 0.16, z + 1.12, s_ + 0.16, t + 0.16, z + 1.2, 3)
+            if i < n:
+                e = s0 + (s1 - s0) * (i + 1) / n
+                B.box(mb, s_ + 0.12, t - 0.05, z + 0.12, e - 0.12, t + 0.05, z + 0.86, 3)
+                B.box(mb, s_ + 0.12, t - 0.09, z + 0.94, e - 0.12, t + 0.09, z + 1.04, 3)
     for side in (-1, 1):
-        rail(B(3.0 if side > 0 else 0.3, side * (hw - 0.05), 0), B(L, side * (hw - 0.05), 0), z, z)
+        balustrade(3.0 if side > 0 else 0.3, L, side * (hw - 0.12))
         rail(B(L, side * (hw - 0.05), 0), B(L + nf * run, side * (hw - 0.05), 0), z, 0.0)
     rail(F(5.0, 2.55, 0), F(5.0 + nr * run, 2.55, 0), z, zr)
     rail(F(3.9, 2.75, 0), F(5.0, 2.75, 0), z, z)          # landing edge between the bridge and the stair
-    # roof on slim posts (GUESS: 廊桥 = covered bridge)
-    for s in [0.6 + i * (L - 1.2) / 3 for i in range(4)]:
-        for side in (-1, 1):
-            p = B(s, side * (hw - 0.12), z)
-            mb.cyl(p, p + Vector((0, 0, 2.7)), 0.06, 4, seg=8)
-    B.box(mb, 0.0, -hw - 0.25, z + 2.7, L + 0.3, hw + 0.25, z + 2.86, 3)
     mb.finish()
 
 
