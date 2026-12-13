@@ -30,6 +30,8 @@ desktop.ini
 
 # local settings and secrets (never commit)
 .claude/
+# files the Claude app saves here when it sends pictures to the chat (checks, comparisons): not part of the game
+Claude outputs/
 
 # notes for the AI assistant (local only)
 CLAUDE.md

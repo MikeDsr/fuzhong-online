@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { MeshBVH } from 'three-mesh-bvh';
 import type { Frame } from './input';
 import type { Collider } from './world';
-import { buildAvatar } from './avatar';
+import { buildAvatar, disposeAvatar, type Avatar } from './avatar';
+import type { Look } from './profile';
+import { gait, newJoints } from './gait';
 
 const RADIUS = 0.28;
 const HEIGHT = 1.72;
@@ -39,10 +41,12 @@ export class Player {
   pitch = -0.08;
   onGround = false;
   firstPerson = false;
-  avatar = buildAvatar();
+  avatar: Avatar;
   shadow = blobShadow();
   private facing = 0;
   private phase = 0;
+  private idle = 0;
+  private joints = newJoints();
   private camDist = 3.4;
 
   // scratch
@@ -53,15 +57,32 @@ export class Player {
   private tB = new THREE.Vector3();
   private ray = new THREE.Raycaster();
 
-  constructor(scene: THREE.Scene, spawn: THREE.Vector3, yaw: number) {
+  sens = 1;          // look sensitivity multiplier (menu → 设置)
+
+  constructor(private scene: THREE.Scene, spawn: THREE.Vector3, yaw: number, look?: Look) {
+    this.avatar = buildAvatar(look, true);
     this.pos.copy(spawn);
     this.yaw = this.facing = yaw;
     scene.add(this.avatar.group, this.shadow);
   }
 
+  /** Swap the avatar for another look (menu → 角色); position, facing and pose carry over. */
+  setLook(look: Look) {
+    const old = this.avatar;
+    const a = buildAvatar(look, true);
+    a.group.position.copy(old.group.position);
+    a.group.rotation.copy(old.group.rotation);
+    a.group.visible = old.group.visible;
+    for (const k of ['legL', 'legR', 'kneeL', 'kneeR', 'armL', 'armR', 'elbowL', 'elbowR'] as const) a[k].rotation.copy(old[k].rotation);
+    this.scene.remove(old.group);
+    disposeAvatar(old);
+    this.scene.add(a.group);
+    this.avatar = a;
+  }
+
   update(dt: number, f: Frame, colliders: Collider[], camera: THREE.PerspectiveCamera) {
     // look
-    const sens = 0.0023;
+    const sens = 0.0023 * this.sens;
     this.yaw -= f.lookDX * sens;
     this.pitch = THREE.MathUtils.clamp(this.pitch - f.lookDY * sens, -1.35, 1.2);
     if (f.toggleView) this.firstPerson = !this.firstPerson;
@@ -131,16 +152,27 @@ export class Player {
       d = Math.atan2(Math.sin(d), Math.cos(d));
       this.facing += d * Math.min(1, dt * 12);
     }
-    a.group.rotation.y = this.facing;
+    // walk and run (owner: like the original swing, upright, nothing forced): the old leg and arm swing
+    // and pace, with a soft knee bend while a leg swings through and a slight bend at the elbows
     const moving = len > 0.05 && this.onGround ? speed : 0;
     this.phase += dt * (moving ? 2.6 + moving * 1.6 : 0);
-    const amp = moving ? Math.min(0.9, 0.35 + moving * 0.12) : 0;
-    const s = Math.sin(this.phase) * amp;
+    this.idle += dt;
+    const j = this.joints;
+    if (moving) {
+      const amp = Math.min(0.75, 0.3 + moving * 0.09);
+      const sn = Math.sin(this.phase) * amp, c = Math.cos(this.phase);
+      const bend = (x: number) => Math.pow(Math.max(0, x), 1.4);
+      j.hipL = sn; j.hipR = -sn; j.shL = -sn * 0.75; j.shR = sn * 0.75;
+      j.kneeL = -(0.05 + 0.6 * amp * bend(c)); j.kneeR = -(0.05 + 0.6 * amp * bend(-c));
+      j.elL = 0.15 + 0.3 * amp; j.elR = 0.15 + 0.3 * amp;
+    } else {
+      gait(0, 0, this.idle, j);
+    }
     const k = Math.min(1, dt * 10);
-    a.legL.rotation.x += (s - a.legL.rotation.x) * k;
-    a.legR.rotation.x += (-s - a.legR.rotation.x) * k;
-    a.armL.rotation.x += (-s * 0.8 - a.armL.rotation.x) * k;
-    a.armR.rotation.x += (s * 0.8 - a.armR.rotation.x) * k;
+    const ease = (o: THREE.Object3D, v: number) => { o.rotation.x += (v - o.rotation.x) * k; };
+    ease(a.legL, j.hipL); ease(a.legR, j.hipR); ease(a.kneeL, j.kneeL); ease(a.kneeR, j.kneeR);
+    ease(a.armL, j.shL); ease(a.armR, j.shR); ease(a.elbowL, j.elL); ease(a.elbowR, j.elR);
+    a.group.rotation.set(0, this.facing, 0);
     a.group.visible = !this.firstPerson;
 
     // blob shadow on the ground below

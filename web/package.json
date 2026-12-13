@@ -7,7 +7,8 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
-    "slim": "node tools/slim.mjs public/assets/campus/scene.glb"
+    "slim": "node tools/slim.mjs public/assets/campus/scene.glb",
+    "nav": "node tools/navgrid.mjs"
   },
   "keywords": [],
   "author": "",

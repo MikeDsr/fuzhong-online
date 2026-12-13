@@ -25,18 +25,92 @@
       <h1>附中<span class="en">Online</span></h1>
       <p class="sub">漫游模式 · 校门</p>
       <button id="startbtn">进入校园</button>
+      <button id="rolebtn" class="linkbtn">选择角色</button>
       <div class="keys desktop-only">
         <span><b>W A S D</b> 移动</span><span><b>鼠标</b> 转视角</span><span><b>Shift</b> 跑</span>
         <span><b>空格</b> 跳</span><span><b>E</b> 开/关门</span><span><b>V</b> 切换视角</span><span><b>M</b> 地图</span>
-        <span><b>Esc</b> 暂停</span>
+        <span><b>Tab / Esc</b> 菜单</span>
       </div>
-      <p class="hint touch-only">左下摇杆移动，右侧滑动转视角</p>
+      <p class="hint touch-only">左下摇杆移动，右侧滑动转视角，右上 ≡ 打开菜单</p>
+    </div>
+  </div>
+
+  <div id="panel" class="screen hidden">
+    <div class="card panel-card">
+      <div class="panel-head">
+        <div class="panel-title">附中<span class="en">Online</span></div>
+        <nav class="tabs">
+          <button data-tab="game" class="on">游戏</button>
+          <button data-tab="role">角色</button>
+          <button data-tab="intro">游戏介绍</button>
+          <button data-tab="about">关于作者</button>
+        </nav>
+      </div>
+
+      <section data-page="game">
+        <button id="resume" class="primary">继续游戏</button>
+        <button id="leave-game" class="linkbtn hidden">离开比赛</button>
+        <div class="row"><label>视角灵敏度</label><input id="set-sens" type="range" min="0.3" max="2.5" step="0.05" /><span id="set-sens-v" class="val"></span></div>
+        <div class="row"><label>视角</label><div class="seg" id="set-view"><button data-v="3">第三人称</button><button data-v="1">第一人称</button></div></div>
+        <div class="row"><label>帧率</label><div class="seg" id="set-fps"><button data-v="1">显示</button><button data-v="0">隐藏</button></div></div>
+        <div class="keys desktop-only">
+          <span><b>W A S D</b> 移动</span><span><b>鼠标</b> 转视角</span><span><b>Shift</b> 跑</span>
+          <span><b>空格</b> 跳</span><span><b>E</b> 开/关门</span><span><b>V</b> 切换视角</span><span><b>M</b> 地图</span>
+          <span><b>Tab / Esc</b> 菜单</span>
+        </div>
+        <p class="hint touch-only">左下摇杆移动，右侧滑动转视角，右上 ≡ 打开菜单</p>
+      </section>
+
+      <section data-page="role" class="hidden">
+        <div class="role">
+          <canvas id="role-preview"></canvas>
+          <div class="role-opts">
+            <div class="row"><label>性别</label><div class="seg" id="role-gender"><button data-v="m">男生</button><button data-v="f">女生</button></div></div>
+            <div class="row"><label>发型</label><div class="seg" id="role-hair"></div></div>
+            <div class="row"><label>发色</label><div class="swatches" id="role-color"></div></div>
+            <div class="row"><label>名字</label><input id="role-name" type="text" maxlength="12" placeholder="给自己起个名字" autocomplete="off" /></div>
+            <p class="hint">男女生校服同款。拖动人物可以转着看。</p>
+          </div>
+        </div>
+      </section>
+
+      <section data-page="intro" class="hidden prose">
+        <p>欢迎来到十里店南街21号。</p>
+        <p>《附中Online》是一个致力于还原真实西北师大附中校园场景的 3D 开放世界项目。</p>
+        <p class="h">【当前版本 v1.2.0】</p>
+        <p>已完整呈现校园的室外全貌。你可以自定义角色，在熟悉的操场、林荫道和建筑间自由探索。有NPC，可以简单互动，打篮球、打羽毛球等。</p>
+        <p class="h">【未来规划】</p>
+        <p>后续将逐步开放室内场景、多人联机系统，以及基于校园生活的社团玩法与任务线。</p>
+        <p class="note">本项目为非商业校友同人项目，与官方无关。</p>
+      </section>
+
+      <section data-page="about" class="hidden prose">
+        <p class="who">MikeDsr</p>
+        <p>2025届附中鸿宇班校友，2025级北航CS在读。</p>
+        <p>个人网站：<a href="https://mikedsr.top" target="_blank" rel="noopener">mikedsr.top</a></p>
+      </section>
     </div>
   </div>
 
   <div id="hud" class="hidden">
+    <div id="bubbles"></div>
+    <div id="mg" class="hidden">
+      <div id="mg-score"></div>
+      <div id="mg-status"></div>
+      <div id="mg-flash"></div>
+      <div id="mg-meter" class="hidden"><div id="mg-zone"></div><div id="mg-fill"></div></div>
+      <div id="mg-aim" class="hidden"></div>
+      <div id="mg-arrow" class="hidden">➤</div>
+      <div id="mg-hint"></div>
+      <div id="mg-end" class="card hidden">
+        <div id="mg-result"></div>
+        <button id="mg-again" class="primary">再来一局</button>
+        <button id="mg-leave" class="linkbtn">离开</button>
+      </div>
+    </div>
     <div id="prompt" class="hidden"></div>
     <div id="fps"></div>
+    <button id="btn-menu" class="touch-only" aria-label="菜单">≡</button>
     <div id="minimap-wrap" class="hidden"><canvas id="minimap"></canvas><span class="desktop-only">M 地图</span></div>
     <div id="fullmap" class="hidden"><canvas id="fullmap-canvas"></canvas><p>按 M 或点击关闭</p></div>
     <div id="touchui" class="touch-only">
@@ -44,6 +118,7 @@
       <button id="btn-jump" class="tbtn">跳</button>
       <button id="btn-use" class="tbtn hidden">开门</button>
       <button id="btn-view" class="tbtn">视角</button>
+      <button id="btn-fire" class="tbtn hidden">投篮</button>
     </div>
   </div>
 

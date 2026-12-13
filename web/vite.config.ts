@@ -35,6 +35,8 @@ function assetManifest(): Plugin {
     for (const f of new Set(Object.values(lightMaps))) add(`${dir}/${f}`);
     if (scene === 'campus') {
       add('assets/campus/map.json');
+      add('assets/campus/nav.json');                // walkable grid for the NPCs (tools/navgrid.mjs)
+      add('assets/campus/nav.png');
       if (add('assets/campus/trees.json')) {
         const variants = new Set<string>((json('assets/campus/trees.json')?.instances ?? []).map((i: unknown[]) => String(i[0])));
         for (const v of variants) add(`assets/trees/${v}.glb`);

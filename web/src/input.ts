@@ -8,6 +8,8 @@ export interface Frame {
   jump: boolean; // edge-triggered
   use: boolean;
   toggleView: boolean;
+  fire: boolean;  // held: left mouse button / the 投篮·挥拍 button (minigames)
+  quit: boolean;  // Q (minigames: leave)
 }
 
 export const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -19,6 +21,8 @@ export class Input {
   private jump = false;
   private use = false;
   private toggleView = false;
+  private fireHeld = false;
+  private quit = false;
   private stick = { x: 0, y: 0, id: -1, cx: 0, cy: 0 };
   private lookTouch = { id: -1, x: 0, y: 0 };
   enabled = false;
@@ -31,6 +35,7 @@ export class Input {
       if (e.code === 'Space') { this.jump = true; e.preventDefault(); }
       if (e.code === 'KeyE') this.use = true;
       if (e.code === 'KeyV') this.toggleView = true;
+      if (e.code === 'KeyQ') this.quit = true;
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
@@ -39,6 +44,10 @@ export class Input {
       this.lookDX += e.movementX;
       this.lookDY += e.movementY;
     });
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && this.enabled && document.pointerLockElement === canvas) this.fireHeld = true;
+    });
+    addEventListener('mouseup', (e) => { if (e.button === 0) this.fireHeld = false; });
     canvas.addEventListener('click', () => {
       if (this.enabled && !isTouch && document.pointerLockElement !== canvas) this.lock();
     });
@@ -103,6 +112,9 @@ export class Input {
     btn('btn-jump', () => (this.jump = true));
     btn('btn-use', () => (this.use = true));
     btn('btn-view', () => (this.toggleView = true));
+    const fire = document.getElementById('btn-fire')!;
+    fire.addEventListener('pointerdown', (e) => { e.preventDefault(); this.fireHeld = true; fire.setPointerCapture(e.pointerId); });
+    for (const ev of ['pointerup', 'pointercancel'] as const) fire.addEventListener(ev, () => (this.fireHeld = false));
   }
 
   frame(): Frame {
@@ -117,10 +129,10 @@ export class Input {
     const f: Frame = {
       moveX: mx, moveY: my, run,
       lookDX: this.lookDX, lookDY: this.lookDY,
-      jump: this.jump, use: this.use, toggleView: this.toggleView,
+      jump: this.jump, use: this.use, toggleView: this.toggleView, fire: this.fireHeld && this.enabled, quit: this.quit,
     };
     this.lookDX = this.lookDY = 0;
-    this.jump = this.use = this.toggleView = false;
+    this.jump = this.use = this.toggleView = this.quit = false;
     return f;
   }
 }

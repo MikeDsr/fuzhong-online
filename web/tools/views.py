@@ -29,7 +29,7 @@ def shoot(out, names):
             pg = b.new_page(viewport={'width': 1280, 'height': 720})
             pg.on('console', lambda m: m.type == 'error' and print('console:', m.text[:200]))
             t0 = time.time()
-            pg.goto('http://localhost:5199/', timeout=120000)
+            pg.goto('http://localhost:5199/?npc=0', timeout=120000)   # no NPCs: the same picture every run
             pg.wait_for_function('() => !document.getElementById("start").classList.contains("hidden")',
                                  timeout=900000)
             print(f'loaded in {time.time() - t0:.0f} s')
