@@ -12,7 +12,9 @@ Inside, facing the gate: a long sandy boulder with the gold name 西北师范大
 side under a thin flat roof that overhangs a lot (white fascia panels, a steel space frame under it), a
 red stair tower pierced by small square holes at the south-east corner, a long stair up along the
 facade (right of the colonnade) to the 2nd floor, and (owner) a bridge from the 2nd floor across
-玄风桥路 to the sports ground that you can walk over.
+玄风桥路 to the sports ground that you can walk over. Owner (2026-12-16): at the 2nd floor an open terrace
+runs right round the gym (walk a full loop); the stair comes up beside it (terrace()). B站 video
+附中·浮光掠影 (2017), 2:01-2:04 (owner: use it): the north face (north_face) and its red stair (north_stair).
 
 GUESSES: every size (the photos give proportions only), the guard rooms, what the gate's back looks
 like up close, the bridge's position/width (photo from 玄风桥路, 2026-12-11: arch, balustrade, no roof), the 2nd-floor level (+5.3 m over the
@@ -64,6 +66,7 @@ def materials():
         'plinth': _m('plinth_stone', (0.30, 0.29, 0.27), rough=0.7, var=0.5, var_scale=4, dark=0.8),
         'balu': _m('balustrade_stone', (0.56, 0.47, 0.44), rough=0.75, var=0.3, var_scale=3, dark=0.9),
         'arch': _m('bridge_arch', (0.66, 0.66, 0.64), rough=0.8, var=0.3, var_scale=1.5, dark=0.9),
+        'tedge': _m('gym_terrace_edge', (0.40, 0.15, 0.09), rough=0.7, var=0.3, var_scale=2, dark=0.9),
     }
 
 
@@ -164,6 +167,7 @@ def south_gate(C, M):
     for lp, k in zip(f.loops, range(32)):
         a = 2 * math.pi * k / 32
         lp[uvl].uv = (0.5 + 0.5 * math.cos(a), 0.5 + 0.5 * math.sin(a))
+    f.normal_update()                       # (faces.new leaves the normal at zero)
     if f.normal.dot(F.n) < 0:
         f.normal_flip()
     b.finish(recalc=False)
@@ -210,6 +214,100 @@ def name_stone(C, M):
 
 
 # ---------------------------------------------------------------- 体育馆 + bridge (after terrain.apply)
+def _north_frame(pts, ctr, f0, z0):
+    """Frame on the gym's north face: s from the NE corner towards the NW corner, t out (north)."""
+    n = len(pts)
+    i = next(k for k in range(n) if (pts[k] - f0).length < 0.5)
+    a, c = pts[i], pts[(i + 1) % n]
+    u = (c - a).normalized()
+    o = Vector((u.y, -u.x, 0))
+    if o.dot((a + c) / 2 - ctr) < 0:
+        o = -o
+    return Frame(a, u, o, z0), (c - a).length
+
+
+def north_face(mb, pts, ctr, f0, zb):
+    """North face (B站 video 2017, 2:01-2:04): from the NE corner (its pierced brick wedge is the one built on
+    the east face) tall window strips with brick piers between (also the owner's photo from 玄风桥路), over
+    the stair; a full-height panel of the pierced red brick (as the stair tower); a white-clad west part with
+    small windows and pilasters. GUESSES: every size and position; the video shows proportions only."""
+    N, Ln = _north_frame(pts, ctr, f0, zb)
+    N.box(mb, 30.4, -0.02, -0.3, 38.6, 0.3, 11.85, 7)                 # pierced brick panel, ground to roof
+    N.box(mb, 32.0, 0.3, 0.0, 34.6, 0.33, 2.8, 3)                    # a door in the west panel (dark glass)
+    for s_ in (32.0, 34.6):
+        N.box(mb, s_ - 0.06, 0.3, 0.0, s_ + 0.06, 0.36, 2.86, 4)
+    N.box(mb, 31.94, 0.3, 2.8, 34.66, 0.36, 2.92, 4)
+
+    def strip(c, w, z0, z1, t, rows):
+        N.box(mb, c - w / 2, t, z0, c + w / 2, t + 0.02, z1, 3)
+        for s_ in (c - w / 2, c, c + w / 2):
+            N.box(mb, s_ - 0.04, t, z0, s_ + 0.04, t + 0.06, z1, 4)
+        for zz in [z0, z1] + [z0 + (z1 - z0) * r / rows for r in range(1, rows)]:
+            N.box(mb, c - w / 2, t, zz - 0.04, c + w / 2, t + 0.06, zz + 0.04, 4)
+    k, a0, a1 = 8, 1.2, 29.6                                           # tall window strips, both floors
+    for j in range(k):
+        c = a0 + (a1 - a0) * (j + 0.5) / k
+        strip(c, 1.8, 1.2, 3.8, 0.03, 2)
+        strip(c, 1.8, 6.0, 11.3, 0.03, 4)
+    N.box(mb, 39.4, -0.02, 0.6, Ln, 0.06, 11.85, 6)                  # white cladding, west part
+    for c in (41.5, 45.0, 48.5, 52.0, 55.5, 59.0):
+        strip(c, 1.5, 1.6, 3.2, 0.06, 1)
+        strip(c, 1.5, 7.2, 8.8, 0.06, 1)
+    for c in (39.82, 46.6, 53.6, Ln - 0.25):
+        N.box(mb, c - 0.22, 0.06, 0.6, c + 0.22, 0.26, 11.85, 6)
+    return Ln
+
+
+def _prism(F, mb, s0, s1, t0, t1, zb0, zt0, zt1, m):
+    """Box from s0 to s1, t0 to t1, flat bottom zb0, top sloping from zt0 (at s0) to zt1 (at s1)."""
+    P = [F(s0, t0, zb0), F(s1, t0, zb0), F(s1, t1, zb0), F(s0, t1, zb0),
+         F(s0, t0, zt0), F(s1, t0, zt1), F(s1, t1, zt1), F(s0, t1, zt0)]
+    cen = sum(P, Vector()) / 8
+    bm = mb.bm
+    pv = [bm.verts.new(p) for p in P]
+    for q in ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (3, 2, 6, 7), (0, 3, 7, 4), (1, 2, 6, 5)):
+        f = bm.faces.new([pv[i] for i in q])
+        f.material_index = m
+        f.normal_update()
+        if f.normal.dot(f.calc_center_median() - cen) < 0:
+            f.normal_flip()
+
+
+def north_stair(C, M, b, zb):
+    """Red stair against the north face up to the 2nd-floor terrace (B站 video 2017, 2:01): solid red, a
+    solid parapet on each side with a white coping, rising to the west to a landing on the terrace edge.
+    GUESSES: its position along the face, the width, the step count."""
+    import terrain
+    br = D['gym_bridge']
+    z = br['z']
+    pts = [Vector((x, y, 0)) for x, y in b['polygon']]
+    ctr = sum(pts, Vector()) / len(pts)
+    N, _ = _north_frame(pts, ctr, Vector((*br['face'][0], 0)), 0.0)
+    t0, t1 = NSTAIR_T
+    sT = NSTAIR_S
+    g = terrain.height(*N(sT - 5.0, (t0 + t1) / 2, 0)[:2])
+    nst = round((z - g) / 0.175)
+    rr, run = (z - g) / nst, 0.3
+    sB = sT - nst * run
+    mb = MB('gym_stair_n', [M['arch'], M['tedge'], M['col']], C)
+    N.box(mb, sT, T_W - 0.02, g - 0.3, sT + NSTAIR_L, t1, z - 0.03, 1)              # landing
+    N.box(mb, sT, T_W - 0.02, z - 0.03, sT + NSTAIR_L, t1, z, 0)
+    for k in range(nst):
+        s0, s1 = sT - (k + 1) * run, sT - k * run
+        top = z - (k + 1) * rr
+        N.box(mb, s0, t0, g - 0.3, s1, t1, top - 0.03, 1)
+        N.box(mb, s0, t0 + 0.2, top - 0.03, s1, t1 - 0.2, top, 0)
+    ph = 1.0                                                                        # parapets: walls
+    for pa, pb in ((t0, t0 + 0.2), (t1 - 0.2, t1)):
+        _prism(N, mb, sB, sT, pa, pb, g - 0.3, g + rr + ph, z + ph, 1)
+        _prism(N, mb, sB - 0.03, sT, pa - 0.03, pb + 0.03, g + rr + ph, g + rr + ph + 0.06, z + ph + 0.06, 2)
+    N.box(mb, sT, t1 - 0.2, z, sT + NSTAIR_L, t1, z + ph, 1)                         # landing: outer side
+    N.box(mb, sT - 0.03, t1 - 0.23, z + ph, sT + NSTAIR_L, t1 + 0.03, z + ph + 0.06, 2)
+    N.box(mb, sT + NSTAIR_L - 0.2, T_W, z, sT + NSTAIR_L, t1, z + ph, 1)              # landing: west end
+    N.box(mb, sT + NSTAIR_L - 0.23, T_W - 0.03, z + ph, sT + NSTAIR_L + 0.03, t1, z + ph + 0.06, 2)
+    mb.finish(recalc=False)                         # (Frame boxes and prisms are wound outward)
+
+
 def gym(C, M, b, zb):
     pts = [Vector((x, y, 0)) for x, y in b['polygon']]
     br = D['gym_bridge']
@@ -231,6 +329,7 @@ def gym(C, M, b, zb):
         f = bm.faces.new([bm.verts.new(p) for p in q])
         f.material_index = m
         mid = (a + c) / 2
+        f.normal_update()                       # (faces.new leaves the normal at zero)
         if f.normal.dot(mid - ctr) < 0:
             f.normal_flip()
 
@@ -245,6 +344,8 @@ def gym(C, M, b, zb):
         o = Vector((u.y, -u.x, 0))
         if o.dot(a - ctr) < 0:
             o = -o
+        if (a - f0).length < 0.5 and (c - f0).length > 30:   # the north face: its own pattern (north_face)
+            continue
         k = int((L - 3) // 4.2)
         for j in range(k):                             # two rows of windows: 1F, 2F (owner: the gym has 2 floors)
             s = (L - k * 4.2) / 2 + j * 4.2 + 0.4
@@ -254,6 +355,7 @@ def gym(C, M, b, zb):
                      Vector((p0.x, p0.y, zb + z1))]
                 f = bm.faces.new([bm.verts.new(p) for p in q])
                 f.material_index = 3
+                f.normal_update()                       # (faces.new leaves the normal at zero)
                 if f.normal.dot(o) < 0:
                     f.normal_flip()
                 for m_ in range(4):                    # mullions
@@ -277,6 +379,7 @@ def gym(C, M, b, zb):
     rb = [bm.verts.new(Vector((q.x, q.y, zb + H + 0.4))) for q in roof]
     f = bm.faces.new(rb)
     f.material_index = 2
+    f.normal_update()                       # (faces.new leaves the normal at zero)
     if f.normal.z < 0:
         f.normal_flip()
     for i in range(n):                                 # sloped soffit, facing down/out
@@ -294,6 +397,7 @@ def gym(C, M, b, zb):
              Vector((a.x, a.y, zb + H + 0.4))]
         f = bm.faces.new([bm.verts.new(p) for p in q])
         f.material_index = 5
+        f.normal_update()                       # (faces.new leaves the normal at zero)
         if f.normal.dot((a + c) / 2 - ctr) < 0:
             f.normal_flip()
         L = (c - a).length
@@ -340,6 +444,7 @@ def gym(C, M, b, zb):
         f.normal_update()
         if f.normal.dot(f.calc_center_median() - tc) < 0:
             f.normal_flip()
+    north_face(mb, pts, ctr, f0, zb)
     plaza.detail_uv(mb)
     mb.finish(recalc=False)
     # space frame under the east overhang, following the sloped soffit
@@ -372,6 +477,127 @@ def gym(C, M, b, zb):
     return F
 
 
+# 2nd-floor terrace (owner 2026-12-16): from the stair you come out on an open platform that runs right round
+# the gym at the 2nd floor, so you can walk a full loop. On the field (east) side it is wide enough to take
+# the colonnade (the columns stand in it, near its edge) and to pass outside the red stair tower; elsewhere
+# it is 3 m, on slim white posts. Edge: a terracotta band, a light steel railing (web photo, reference only).
+# GUESSES: the widths, the post spacing, the railing pattern, the band colour.
+T_W, T_WE = 3.0, 4.3                                   # terrace width; on the east (field) face
+T_SLAB = 0.35
+# the road stair: its top landing (s) and its strip (t), just outside the east terrace, between the cedars;
+# the landing is as long as the stair is wide: that is the opening in the terrace railing (owner: the first
+# one was far too small)
+STAIR_S, STAIR_T, STAIR_L = 10.2, (4.35, 6.2), 1.7
+# north face (B站 video 2017, 2:01: a red stair against the north wall from the ground up to the 2nd floor,
+# solid red parapets with a white coping, rising to the west). s from the NE corner along the north face.
+NSTAIR_S, NSTAIR_L, NSTAIR_T = 18.2, 1.8, (3.05, 4.75)      # top landing start, its length; strip (t)
+
+
+def _terrace_ring(pts, ctr, widths):
+    """Outer corners of the terrace: each edge pushed out by its width, neighbours meeting in a mitre."""
+    n = len(pts)
+    lines = []
+    for i in range(n):
+        a, c = pts[i], pts[(i + 1) % n]
+        u = (c - a).normalized()
+        o = Vector((u.y, -u.x, 0))
+        if o.dot((a + c) / 2 - ctr) < 0:
+            o = -o
+        lines.append((a + o * widths[i], u, o))
+    out = []
+    for i in range(n):
+        (p0, u0, _), (p1, u1, _) = lines[i - 1], lines[i]
+        den = u0.x * u1.y - u0.y * u1.x                # p0 + u0 a = p1 + u1 b
+        d = p1 - p0
+        a_ = (d.x * u1.y - d.y * u1.x) / den
+        out.append(p0 + u0 * a_)
+    return out, [l[2] for l in lines]
+
+
+def terrace(C, M, b, zb, F):
+    import terrain
+    br = D['gym_bridge']
+    z = br['z'] - 0.008                                # (just under the bridge deck where they overlap)
+    pts = [Vector((x, y, 0)) for x, y in b['polygon']]
+    n = len(pts)
+    ctr = sum(pts, Vector()) / n
+    f0, v = Vector((*br['face'][0], 0)), Vector((*br['v'], 0))
+    east = [i for i in range(n)
+            if abs((pts[i] - f0).dot(Vector((*br['u'], 0)))) < 0.5 and abs((pts[(i + 1) % n] - f0).dot(Vector((*br['u'], 0)))) < 0.5]
+    widths = [T_WE if i in east else T_W for i in range(n)]
+    outer, outs = _terrace_ring(pts, ctr, widths)
+    rail_ring, _ = _terrace_ring(pts, ctr, [w - 0.08 for w in widths])
+    mb = MB('gym_terrace', [M['arch'], M['tedge'], M['col'], M['steel']], C)
+    bm = mb.bm
+
+    def face(ps, m, up=None, away=None):
+        f = bm.faces.new([bm.verts.new(p) for p in ps])
+        f.material_index = m
+        f.normal_update()
+        if (up is not None and f.normal.z * up < 0) or (away is not None and f.normal.dot(away) < 0):
+            f.normal_flip()
+    for i in range(n):
+        j = (i + 1) % n
+        a, c, qa, qc = pts[i], pts[j], outer[i], outer[j]
+        Z = lambda p, h: Vector((p.x, p.y, h))
+        face([Z(a, z), Z(c, z), Z(qc, z), Z(qa, z)], 0, up=1)                                   # walking surface
+        face([Z(a, z - T_SLAB), Z(c, z - T_SLAB), Z(qc, z - T_SLAB), Z(qa, z - T_SLAB)], 2, up=-1)   # soffit
+        face([Z(qa, z - T_SLAB), Z(qc, z - T_SLAB), Z(qc, z + 0.06), Z(qa, z + 0.06)], 1, away=outs[i])   # band
+        ia, ic = rail_ring[i], rail_ring[j]                                                    # low kerb
+        face([Z(qa, z + 0.06), Z(qc, z + 0.06), Z(ic, z + 0.06), Z(ia, z + 0.06)], 1, up=1)
+        face([Z(ia, z), Z(ic, z), Z(ic, z + 0.06), Z(ia, z + 0.06)], 1, away=-outs[i])
+    # railing round the outer edge; gaps where the bridge and the road stair's landing meet it (east face)
+    # (and on the north face where the north stair lands). Per edge: a reference point and direction for s
+    hw = br['w'] / 2
+    s_br = (Vector((*br['s0'], 0)) - f0).dot(v)
+    north = next(i for i in range(n) if (pts[i] - f0).length < 0.5)            # the edge from the NE corner
+    un = (pts[(north + 1) % n] - pts[north]).normalized()
+    gapd = {i: (f0, v, [(s_br - hw + 0.05, s_br + hw - 0.05), (STAIR_S + 0.05, STAIR_S + STAIR_L - 0.05)]) for i in east}
+    gapd[north] = (pts[north], un, [(NSTAIR_S + 0.05, NSTAIR_S + NSTAIR_L - 0.05)])
+
+    def rail(p0, p1):
+        L = (p1 - p0).length
+        if L < 0.2:
+            return
+        k = max(1, math.ceil(L / 1.5))
+        for i in range(k + 1):
+            q = p0.lerp(p1, i / k)
+            mb.cyl(Vector((q.x, q.y, z)), Vector((q.x, q.y, z + 1.1)), 0.03, 3, seg=8)
+        for h, r in ((1.1, 0.035), (0.6, 0.02), (0.15, 0.02)):
+            mb.cyl(Vector((p0.x, p0.y, z + h)), Vector((p1.x, p1.y, z + h)), r, 3, seg=8)
+    for i in range(n):
+        a, c = rail_ring[i], rail_ring[(i + 1) % n]
+        if i not in gapd:
+            rail(a, c)
+            continue
+        ref, dirn, gaps = gapd[i]
+        sa, sc = (a - ref).dot(dirn), (c - ref).dot(dirn)
+        d = (c - a) / (sc - sa)                          # along the edge per metre of s
+        lo, hi = min(sa, sc), max(sa, sc)
+        runs, cur = [], lo
+        for g0, g1 in sorted(gaps):
+            if g0 > cur:
+                runs.append((cur, min(g0, hi)))
+            cur = max(cur, g1)
+        if cur < hi:
+            runs.append((cur, hi))
+        for r0, r1 in runs:
+            rail(a + d * (r0 - sa), a + d * (r1 - sa))
+    # slim posts under the 3 m terrace (the east one rests on the colonnade)
+    for i in range(n):
+        if i in east:
+            continue
+        a, c = outer[i] - outs[i] * 0.4, outer[(i + 1) % n] - outs[i] * 0.4
+        L = (c - a).length
+        k = max(1, round(L / 6.5))
+        for m_ in range(k + 1):
+            p = a.lerp(c, m_ / k)
+            g = terrain.height(p.x, p.y)
+            mb.cyl(Vector((p.x, p.y, g - 0.3)), Vector((p.x, p.y, z - T_SLAB + 0.01)), 0.22, 2, seg=16)
+    plaza.detail_uv(mb)
+    mb.finish(recalc=False)                         # (normals set face by face above)
+
+
 def bridge(C, M, F, zb):
     """Bridge from the gym's 2nd floor (zb + 5.3) across 玄风桥路 to the sports ground; field-side steps; the
     long stair from the road up along the facade. Owner photo from 玄风桥路 (2026-12-11): a light concrete
@@ -382,7 +608,7 @@ def bridge(C, M, F, zb):
     w, L, run = br['w'], br['len'], br['run']
     B = Frame(br['s0'], br['u'], br['v'])              # s out to the field, t along the facade (south +)
     F = Frame(F.c, F.u, F.n, 0.0)                      # the gym's facade frame, absolute heights
-    mb = MB('gym_bridge', [M['arch'], M['steel'], M['glass'], M['balu']], C)
+    mb = MB('gym_bridge', [M['arch'], M['steel'], M['glass'], M['balu'], M['tedge']], C)
     hw = w / 2
     B.box(mb, -0.3, -hw, z - 0.7, L, hw, z, 0)         # deck + girder
     nf = br['field_steps']
@@ -408,13 +634,33 @@ def bridge(C, M, F, zb):
             fs.append(bm.faces.new((va[i], vb[i], vb[j], va[j])))
         for f_ in fs:
             f_.material_index = 0
-    # landing in front of the door, the long stair down to the road (south, along the facade)
+    # the long stair down to the road (south, along the facade): just outside the 2nd-floor terrace (which
+    # now takes the old landing in front of the door), from a small landing off the terrace's edge
     zr = zb
     nr = br['road_steps']
     rr = (z - zr) / nr
-    F.box(mb, 1.3, 0.0, zr - 0.3, 5.0, 2.8, z, 0)
-    for k in range(nr):
-        F.box(mb, 5.0 + k * run, 0.2, zr - 0.3, 5.0 + (k + 1) * run, 2.6, z - (k + 1) * rr, 0)
+    t0, t1 = STAIR_T
+    S0, S1 = STAIR_S + STAIR_L, STAIR_S + STAIR_L + nr * run
+    F.box(mb, STAIR_S, T_WE - 0.02, z - 0.35, S0, t1, z, 0)                      # landing slab
+    for k in range(nr):                                                         # treads on an inclined slab
+        s_ = S0 + k * run
+        F.box(mb, s_, t0, z - (k + 1) * rr - rr - 0.12, s_ + run, t1, z - (k + 1) * rr, 0)
+    bm = mb.bm                                                                  # the slab (terracotta sides)
+    th = 0.32
+    top0, top1 = z - 2 * rr - 0.05, zr - 0.05                                   # under the treads' nosings
+    P = [F(S0, t0, top0), F(S1, t0, top1), F(S1, t1, top1), F(S0, t1, top0),
+         F(S0, t0, top0 - th), F(S1, t0, top1 - th), F(S1, t1, top1 - th), F(S0, t1, top0 - th)]
+    cen = sum(P, Vector()) / 8
+    pv = [bm.verts.new(p) for p in P]                                           # one closed solid
+    for q in ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (3, 2, 6, 7), (0, 3, 7, 4), (1, 2, 6, 5)):
+        f_ = bm.faces.new([pv[i] for i in q])
+        f_.material_index = 4
+        f_.normal_update()
+        if f_.normal.dot(f_.calc_center_median() - cen) < 0:
+            f_.normal_flip()
+    for sp in (STAIR_S + STAIR_L / 2, (S0 + S1) / 2 - 1.5):                            # two slim piers under it
+        zt_ = z - 0.35 if sp < S0 else top0 + (top1 - top0) * (sp - S0) / (S1 - S0) - th
+        F.box(mb, sp - 0.2, (t0 + t1) / 2 - 0.2, zr - 0.3, sp + 0.2, (t0 + t1) / 2 + 0.2, zt_ + 0.02, 0)
     F.box(mb, 1.8, -0.06, z, 3.4, 0.02, z + 2.6, 2)    # 2nd-floor door (dark glass)
     # railings
     def rail(p0, p1, z0, z1):
@@ -437,11 +683,13 @@ def bridge(C, M, F, zb):
                 e = s0 + (s1 - s0) * (i + 1) / n
                 B.box(mb, s_ + 0.12, t - 0.05, z + 0.12, e - 0.12, t + 0.05, z + 0.86, 3)
                 B.box(mb, s_ + 0.12, t - 0.09, z + 0.94, e - 0.12, t + 0.09, z + 1.04, 3)
-    for side in (-1, 1):
-        balustrade(3.0 if side > 0 else 0.3, L, side * (hw - 0.12))
+    for side in (-1, 1):                               # from the 2nd-floor terrace's edge out (the terrace
+        balustrade(T_WE, L, side * (hw - 0.12))        # runs on past the bridge both ways)
         rail(B(L, side * (hw - 0.05), 0), B(L + nf * run, side * (hw - 0.05), 0), z, 0.0)
-    rail(F(5.0, 2.55, 0), F(5.0 + nr * run, 2.55, 0), z, zr)
-    rail(F(3.9, 2.75, 0), F(5.0, 2.75, 0), z, z)          # landing edge between the bridge and the stair
+    rail(F(S0, t1 - 0.05, 0), F(S1, t1 - 0.05, 0), z, zr)
+    rail(F(S0, t0 + 0.05, 0), F(S1, t0 + 0.05, 0), z, zr)                      # inner side (gap to the terrace)
+    rail(F(STAIR_S, t1 - 0.05, 0), F(S0, t1 - 0.05, 0), z, z)                   # landing: outer side
+    rail(F(STAIR_S + 0.05, t1 - 0.05, 0), F(STAIR_S + 0.05, T_WE + 0.05, 0), z, z)   # landing: north side
     mb.finish()
 
 
@@ -457,4 +705,6 @@ def build_low(M0, C, site, zb):
     M = materials()
     b = next(b for b in site['buildings'] if b['id'] == 'gym')
     F = gym(C, M, b, zb)
+    terrace(C, M, b, zb, F)
+    north_stair(C, M, b, zb)
     bridge(C, M, F, zb)

@@ -5,7 +5,7 @@ import type { Frame } from '../input';
 import type { Player } from '../player';
 import { BAD, makeRacket } from '../npc/games';
 import type { Crowd } from '../npc/crowd';
-import { applyPose, followCamera, Hud, separate, wrap } from './common';
+import { applyPose, blob, followCamera, Hud, type MeetHooks, separate, wrap } from './common';
 
 /**
  * Badminton against an NPC (owner): walk up to the pair on the court by the volleyball courts and press
@@ -60,13 +60,15 @@ export class Rally {
   private trail: THREE.Points;
   private drop: THREE.Mesh;
   private halo: THREE.Sprite;
+  private feet = [blob(0.95), blob(0.95)];   // shadows under you and him
   private trailPts: THREE.Vector3[] = [];
   private camPitch = 0.1;
   private shadow: THREE.Mesh;
   private back: THREE.Vector3;
   private wasFire = false;
 
-  constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private player: Player, private crowd: Crowd) {
+  constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private player: Player, private crowd: Crowd,
+    private meetHooks?: MeetHooks) {
     this.back = player.pos.clone();
     crowd.paused.shuttle = true;
     this.shuttle = crowd.shuttle;
@@ -99,14 +101,21 @@ export class Rally {
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }));
     this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot(), color: 0xffc83a, transparent: true, opacity: 0.85, depthWrite: false }));
     this.halo.scale.setScalar(0.42);            // a warm glow round it: easy to pick out against the sky
-    scene.add(this.marker, this.shadow, this.trail, this.drop, this.halo);
+    scene.add(this.marker, this.shadow, this.trail, this.drop, this.halo, ...this.feet);
     this.shuttle.scale.setScalar(2.2);
-    this.hud.onAgain = () => this.restart();
+    this.hud.onAgain = () => this.again();
     this.hud.onLeave = () => this.leave();
     this.hud.show(true);
     this.hud.fireLabel('挥拍');
+    if (this.meetHooks) this.hud.meet(this.meetHooks);
     this.hud.aim(false);
     this.restart();
+  }
+
+  /** E / the button on the end card: in a meet the next event, otherwise another game. */
+  private again() {
+    if (this.meetHooks) this.meetHooks.onDone([this.score[0], this.score[1]]);
+    else this.restart();
   }
 
   private restart() {
@@ -132,8 +141,8 @@ export class Rally {
   update(dt: number, f: Frame) {
     this.hud.tick();
     this.t += dt;
-    if (f.quit) { this.leave(); return; }
-    if (this.phase === 'end' && f.use) { this.restart(); return; }
+    if (f.quit && (!this.meetHooks || this.hud.confirmQuit())) { this.leave(); return; }
+    if (this.phase === 'end' && f.use) { this.again(); return; }
     const sens = 0.0023 * this.player.sens;
     this.player.yaw -= f.lookDX * sens;
     // the camera is yours alone (owner): no automatic turning or tilting
@@ -342,7 +351,7 @@ export class Rally {
     if (this.score[0] >= TO_WIN || this.score[1] >= TO_WIN) {
       this.phase = 'end';
       const [a, b] = this.score;
-      this.hud.end(`${a > b ? '你赢了！' : '他赢了，再来！'}<br><span style="font-size:30px">${a} : ${b}</span>`);
+      this.hud.end(`${a > b ? '你赢了！' : '他赢了，再来！'}<br><span style="font-size:30px">${a} : ${b}</span>${this.meetHooks ? this.meetHooks.note([a, b]) : ''}`);
       return;
     }
     this.serve();
@@ -366,6 +375,7 @@ export class Rally {
       }
       J.kneeL -= 0.2; J.kneeR -= 0.2; J.hipL += 0.15; J.hipR += 0.15;
       applyPose(b.a, J, k, b.yaw, b.pos, 0);
+      this.feet[b === this.me ? 0 : 1].position.set(b.pos.x, GROUND + 0.012, b.pos.z);
     }
   }
 
@@ -412,7 +422,7 @@ export class Rally {
     this.hud.show(false);
     this.crowd.paused.shuttle = false;
     this.me.a.elbowR.remove(this.me.racket);
-    this.scene.remove(this.him.a.group, this.marker, this.shadow, this.trail, this.drop, this.halo);
+    this.scene.remove(this.him.a.group, this.marker, this.shadow, this.trail, this.drop, this.halo, ...this.feet);
     this.shuttle.scale.setScalar(1);
     document.getElementById('mg-arrow')!.classList.add('hidden');
     disposeAvatar(this.him.a);

@@ -9,6 +9,8 @@ import path from 'node:path';
  *   must be the files' own sizes, not the transfer size of a compressed response: that gave 136 %)
  * - the hash goes into the URL (?v=...), so the service worker (public/sw.js) can keep the files and
  *   only download again what a new bake changed
+ * - tiers: which files each quality tier downloads (src/tier.ts). 高 and 中 use scene.glb; 低 uses
+ *   scene_low.glb (tools/tiers.mjs) only while tiers.json says it was made from this scene.glb.
  * Served on the fly by the dev server, written into dist/ by the build.
  */
 function assetManifest(): Plugin {
@@ -30,6 +32,10 @@ function assetManifest(): Plugin {
     const dir = `assets/${scene}`;
     add(`${dir}/scene.glb`);
     add(`${dir}/bake.json`);
+    // 低: the phone model, if it belongs to this bake
+    const tiers = json(`${dir}/tiers.json`) ?? {};
+    const lowScene = tiers.low?.scene && files[`${dir}/scene.glb`]?.hash === tiers.low.from && add(`${dir}/${tiers.low.scene}`)
+      ? `${dir}/${tiers.low.scene}` : null;
     const meta = json(`${dir}/bake.json`) ?? {};
     const lightMaps: Record<string, string> = meta.lightMaps ?? (meta.lightMap ? { lbaked_light: meta.lightMap } : {});
     for (const f of new Set(Object.values(lightMaps))) add(`${dir}/${f}`);
@@ -42,7 +48,12 @@ function assetManifest(): Plugin {
         for (const v of variants) add(`assets/trees/${v}.glb`);
       }
     }
-    return JSON.stringify({ scene, files }, null, 1);
+    // every tier gets all files but the other scene model
+    const all = Object.keys(files);
+    const sceneOf = { high: `${dir}/scene.glb`, mid: `${dir}/scene.glb`, low: lowScene ?? `${dir}/scene.glb` };
+    const tierFiles = Object.fromEntries(Object.entries(sceneOf).map(([t, sc]) =>
+      [t, all.filter((f) => f === sc || (f !== `${dir}/scene.glb` && f !== lowScene))]));
+    return JSON.stringify({ scene, files, scenes: sceneOf, tiers: tierFiles }, null, 1);
   };
   return {
     name: 'asset-manifest',

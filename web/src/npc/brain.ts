@@ -17,7 +17,7 @@ import { along, type Nav, type Path } from './nav';
  * the server only syncs players). Nothing here depends on the player or the frame rate.
  */
 export type Role = 'student' | 'teacher' | 'guard';
-export type Fixed = 'none' | 'runner' | 'lapper' | 'guard' | 'ball' | 'shuttle';
+export type Fixed = 'none' | 'runner' | 'lapper' | 'guard' | 'ball' | 'shuttle' | 'pong';
 export type Act = 'in' | 'chat' | 'wander' | 'stand' | 'lap';
 
 export interface Person {
@@ -103,6 +103,8 @@ export function makePeople(): Person[] {
       legs: 0x1a2236, scale: 1.02, speed: 1.1, group: group++, member: 0, size: 1,
     });
   }
+  // always playing table tennis at the middle table (added last, so everyone above keeps their id and looks)
+  for (let k = 0; k < 2; k++) student(out, group++, 0, 1, k === 0 ? 'm' : (hash(33, 1) < 0.5 ? 'm' : 'f'), 'pong', k);
   return out;
 }
 
@@ -150,6 +152,7 @@ export class Brain {
   private paths = new Map<string, Path | null>();
   private queue: string[] = [];
   private queued = new Set<string>();
+  private job: { key: string; it: Generator<void, Path | null> } | null = null;   // the path being worked out
   private anchors = new Map<string, [number, number]>();
   private trackS0: number[] = [];
   private wand = new Map<number, { key: number; k: number; tt: number; x: number; y: number; dx: number; dy: number }>();
@@ -163,17 +166,25 @@ export class Brain {
     for (let lane = 0; lane < 8; lane++) this.trackS0[lane] = trackNearest(ta[0], ta[1], lane);
   }
 
-  /** Work on queued paths for up to `ms` milliseconds. */
+  /**
+   * Work on queued paths for about `ms` milliseconds. A long path is worked out in slices over several
+   * frames (it used to be done in one go: a single frame could take 20+ ms, felt as a hitch).
+   */
   work(ms: number) {
     const t0 = performance.now();
-    while (this.queue.length && performance.now() - t0 < ms) {
-      const key = this.queue.shift()!;
-      const [a, b] = key.split('>');
-      const A = this.anchors.get(a)!, B = this.anchors.get(b)!;
-      this.paths.set(key, this.nav.findPath(A[0], A[1], B[0], B[1]));
+    while (performance.now() - t0 < ms) {
+      if (!this.job) {
+        const key = this.queue.shift();
+        if (key === undefined) return;
+        const [a, b] = key.split('>');
+        const A = this.anchors.get(a)!, B = this.anchors.get(b)!;
+        this.job = { key, it: this.nav.pathSteps(A[0], A[1], B[0], B[1]) };
+      }
+      const r = this.job.it.next();
+      if (r.done) { this.paths.set(this.job.key, r.value); this.job = null; }
     }
   }
-  pending() { return this.queue.length; }
+  pending() { return this.queue.length + (this.job ? 1 : 0); }
 
   /** A shared path, or undefined while it waits its turn (needed now: front of the queue; ahead: back). */
   private path(a: string, b: string, ahead = false): Path | null | undefined {
@@ -237,7 +248,7 @@ export class Brain {
     switch (p.fixed) {
       case 'runner': case 'lapper': return this.laps(p, T, out);
       case 'guard': return this.wanderIn(p, p.slot === 0 ? 'guard_n' : 'guard_s', 0, T, 0, out);
-      case 'ball': case 'shuttle': out.visible = true; out.pose = 'game'; return out;   // games.ts places them
+      case 'ball': case 'shuttle': case 'pong': out.visible = true; out.pose = 'game'; return out;   // games.ts places them
     }
     const k = this.slotAt(p, T);
     const cur = this.slot(p, k), prev = this.slot(p, k - 1);

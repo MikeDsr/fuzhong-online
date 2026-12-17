@@ -20,8 +20,15 @@ on the centre block roof, 4.5 m behind the front wall. The wings either side are
 the parapet), the end towers 6F. Roofs: terracotta tiles on the centre and wings (a grey strip down
 the middle of each wing), grey concrete on the towers/ends, light teal metal on the 4F wing.
 
-GUESSES (no photo yet): the west faces, the arcade running the whole front ground floor, the rear door
-and porch details (mirrored from the front, no lettering), roof equipment, and the motto lettering:
+Rear (south) centre, owner photos 2026-12-16 (a drone still from the south, a view up the rear steps):
+a half-cylinder bay of very dark blue glass from the canopy up to the wings' roof line, the 6th storey
+wall above it with a wide window; dark glass landing-window columns either side; a thick curved canopy
+of light stone panels on four round columns over a flat glass door wall; a wide fan of shallow granite
+steps down to the concrete yard (the same surface as the road next to it, owner), two pairs of clipped
+round shrubs and low hedges by the wing walls (blender/tools/layout_plaza.py). The topdown drone shots give the plan sizes.
+
+GUESSES (no photo yet): the west faces, the arcade running the whole front ground floor, the rear
+canopy's exact plan curve and its door wall (leaf count), roof equipment, and the motto lettering:
 华文行楷 stands in for the real 毛体 strokes until there is a close photo.
 
 Frame: campus/Blender world, metres. Front = north = -Y. "East" faces are -X, "west" faces +X.
@@ -37,7 +44,6 @@ from cbuild import MB, mat, text_obj
 FH = 3.6                 # storey height
 Z0 = 0.45                # ground-floor level (the building sits on a plinth, steps up to it)
 CX, R = 49.12, 5.12      # glass bay (front): axis x and radius (plan semicircle)
-REAR_DOOR = 4.2          # rear: flat glass door on the axis (owner), GUESS width
 CY_F, CY_R = 91.7, 112.2 # front and rear bay axes (on the centre-block walls)
 PAR = 1.1                # parapet height above the roof slab
 T_PAR = 0.25             # parapet thickness
@@ -58,6 +64,16 @@ SHUTTER_AZ = math.radians(-45)    # observatory slit (drone shots: toward the fr
 PORCH_R = 7.7
 PORCH_Z = (3.95, 5.55)   # soffit, top of the band
 FAN_R0, FAN_STEP, FAN_N, FAN_RISE = 8.1, 0.75, 5, Z0 / 5   # fan of shallow steps down to the plaza
+# rear (south) bay, owner photos 2026-12-16 + topdown_full.jpg. The canopy is a flatter curve than the
+# front porch, nearly as wide as the centre block (south drone still): a circle centred RC_E behind the
+# wall, so it meets the wall at +-8.5 m and stands out 7.0 m.
+RB_R = 4.85              # dark glass half-cylinder (topdown ~4.6, the south drone still ~5.0)
+RB_TOP = 19.25           # glass top; its white coping is level with the wings' (photo)
+RB_LAND, RB_LAND_W = 6.85, 2.9    # dark landing-window columns either side (centre offset, width)
+RC_R, RC_E = 8.66, 1.66  # canopy circle radius, centre this far behind the wall line
+RC_DECK = 5.35           # canopy roof deck (the stone band stands up round it: white rims from above)
+RF_R0, RF_STEP, RF_N = 9.0, 0.6, 9     # rear steps: concentric with the canopy, 9 x 4.5 cm down to the yard
+RF_RISE = (Z0 - 0.045) / RF_N
 # 和平门路 passes under the 4F wing (owner: the road goes through, the building above spans it like a
 # corridor). x range = the road north and south of it; clear height GUESS (no photo of the passage).
 PASSAGE = (88.5, 99.0)   # owner: wider again (10.5 m)
@@ -118,6 +134,12 @@ def materials(M):
     T['granite'] = mat('teach_granite', (0.40, 0.39, 0.37), rough=0.6, var=0.3, var_scale=8, dark=0.85)
     T['frame'] = mat('teach_frame', (0.72, 0.72, 0.70), rough=0.4)
     T['gold'] = mat('gold_leaf', (0.86, 0.60, 0.22), metal=1.0, rough=0.3)
+    # rear bay: near-black blue glass (photos), lit live in the web like glass_dark
+    T['glass_navy'] = mat('glass_navy', (0.006, 0.01, 0.022), rough=0.05, spec=0.9)
+    T['frame_dark'] = mat('teach_frame_dark', (0.045, 0.05, 0.06), rough=0.4)
+    T['canopy'] = mat('teach_canopy_stone', (0.60, 0.61, 0.60), rough=0.55, var=0.25, var_scale=1.5, dark=0.9)
+    T['joint'] = mat('teach_canopy_joint', (0.20, 0.205, 0.21), rough=0.8)
+    T['riser'] = mat('teach_granite_riser', (0.27, 0.265, 0.255), rough=0.7, var=0.3, var_scale=8, dark=0.85)
     b = mat('school_badge', (1, 1, 1), rough=0.5)
     nt = b.node_tree
     tex = nt.nodes.new('ShaderNodeTexImage')
@@ -337,18 +359,21 @@ def style_holes(b, s, a0, a1, z0):
             if k >= 1:
                 out += row(cs, 2.1, zf(k) + 0.9, zf(k) + 2.8)
         ac_units(extra, cs, [k for k in fl if k >= 1], 0.5, 0.15, 0.6)
-    elif t == 'core' and s == 'S':                # owner (2026-12-06): the rear is flat, no glass bay: a flat
-        # glass door on the axis (in line with the front door), steps down; windows above, landing windows
-        out.append(hole(a_x(s, CX + REAR_DOOR / 2), a_x(s, CX - REAR_DOOR / 2), Z0, Z0 + 3.0, d=0.25, kind='door',
-                        sill=False))
-        for k in range(1, nf):
-            out += row([a_x(s, CX + dx) for dx in (-2.4, 0.0, 2.4)], 1.8, zf(k) + 0.85, zf(k) + 2.8)
+    elif t == 'core' and s == 'S':                # rear (owner photos 2026-12-16): dark glass bay over the
+        # canopy, a flat glass door wall under it; dark landing-window columns either side up to the 5th
+        # storey; the 6th storey above the bay (its windows start at the wings' roof line): a wide window
+        # in the middle, one over each landing column
+        d0, d1 = sorted((a_x(s, CX - RB_R), a_x(s, CX + RB_R)))
+        out.append(hole(d0, d1, Z0, PORCH_Z[0], d=0.15, kind='door', sill=False))
+        top = nf - 1
         for sg in (-1, 1):
-            c = a_x(s, CX + sg * (R + 1.95))
-            for k in range(nf):
-                out += row([c], 1.7, zf(k) + 0.7, zf(k) + 1.6, transom=False)
-                out += row([c], 1.7, zf(k) + 2.3, zf(k) + 3.2, transom=False)
-        ac_units(extra, [a_x(s, CX + dx) for dx in (-2.4, 2.4)], range(1, nf), 0.5, 0.15, 0.5)
+            c = a_x(s, CX + sg * RB_LAND)
+            for k in range(top):
+                out += row([c], RB_LAND_W, zf(k) + 0.85, zf(k) + 2.85, transom=False, kind='navy')
+            out += row([c], RB_LAND_W, zf(top) + 1.3, zf(top) + 3.3, ndiv=3)
+            for k in range(1, top):                # outdoor units at the bay side of the landing windows
+                extra.append(('ac', a_x(s, CX + sg * (RB_LAND - RB_LAND_W / 2 + 0.55)), zf(k) + 0.2))
+        out += row([a_x(s, CX)], 8.2, zf(top) + 1.3, zf(top) + 3.3, ndiv=5)
     elif t == 'core' and s in 'NS':               # glass bay in the middle, landing windows either side
         d0, d1 = sorted((a_x(s, CX - R), a_x(s, CX + R)))
         out.append(hole(d0, d1, Z0, PORCH_Z[0], d=0.15, kind='door', sill=False))
@@ -459,20 +484,20 @@ def arch_fill(mb, F, h, mat, back_d):
         face_n(mb, [F.P(pa, pz, 0), F.P(qa, qz, 0), F.P(qa, qz, back_d), F.P(pa, pz, back_d)], inward, mat)
 
 
-def window(fr, gl, F, h):
+def window(fr, gl, F, h, fmat=0):
     """Glass at the back of the reveal, white aluminium frame with mullions/transom, stone sill."""
     a0, a1, z0, z1, d = h['a0'], h['a1'], h['z0'], h['z1'], h['d']
     face_n(gl, [F.P(a0, z0, d), F.P(a1, z0, d), F.P(a1, z1, d), F.P(a0, z1, d)], F.n, 0)
     w, e0, e1 = 0.06, d - 0.07, d - 0.005
-    box(fr, F.P(a0, z0, e0), F.P(a1, z0 + w, e1))
-    box(fr, F.P(a0, z1 - w, e0), F.P(a1, z1, e1))
-    box(fr, F.P(a0, z0 + w, e0), F.P(a0 + w, z1 - w, e1))
-    box(fr, F.P(a1 - w, z0 + w, e0), F.P(a1, z1 - w, e1))
+    box(fr, F.P(a0, z0, e0), F.P(a1, z0 + w, e1), fmat)
+    box(fr, F.P(a0, z1 - w, e0), F.P(a1, z1, e1), fmat)
+    box(fr, F.P(a0, z0 + w, e0), F.P(a0 + w, z1 - w, e1), fmat)
+    box(fr, F.P(a1 - w, z0 + w, e0), F.P(a1, z1 - w, e1), fmat)
     for i in range(1, h['ndiv']):
         m = a0 + (a1 - a0) * i / h['ndiv']
-        box(fr, F.P(m - 0.025, z0 + w, e0), F.P(m + 0.025, z1 - w, e1))
+        box(fr, F.P(m - 0.025, z0 + w, e0), F.P(m + 0.025, z1 - w, e1), fmat)
     if h['transom'] and z1 - z0 > 1.6:
-        box(fr, F.P(a0 + w, z1 - 0.6, e0 + 0.01), F.P(a1 - w, z1 - 0.55, e1))
+        box(fr, F.P(a0 + w, z1 - 0.6, e0 + 0.01), F.P(a1 - w, z1 - 0.55, e1), fmat)
     if h['sill']:
         box(fr, F.P(a0 - 0.06, z0 - 0.06, -0.06), F.P(a1 + 0.06, z0 + 0.03, e0), 1)
 
@@ -595,8 +620,9 @@ def build(M, C):
          for i, x0, x1, y0, y1, nf, tag in BOXES]
     walls = MB('teach_walls', [T['brick'], T['roof'], T['plaster'], T['granite'], T['tile'], T['teal']], C)
     trim = MB('teach_trim', [T['trim'], T['plinth'], T['band']], C)
-    fr = MB('teach_frames', [T['frame'], T['trim'], T['steel'], T['mullion']], C)
+    fr = MB('teach_frames', [T['frame'], T['trim'], T['steel'], T['mullion'], T['frame_dark']], C)
     gl = MB('teach_glass', [T['glass']], C)
+    gn = MB('teach_glass_navy', [T['glass_navy']], C)
     det = MB('teach_details', [T['ac'], T['acdark'], T['star'], T['trim']], C)
     for b in B:
         h = b['h']
@@ -638,6 +664,8 @@ def build(M, C):
                         box(trim, F.P(q['a0'], q['z0'] + 1.05, 0.0), F.P(q['a1'], q['z0'] + 1.12, 0.24), 0)
                     elif k == 'win':
                         window(fr, gl, F, q)
+                    elif k == 'navy':
+                        window(fr, gn, F, q, fmat=4)
                 for k in range(1, b['floors']):           # light stone band at every floor line
                     if cv + 0.1 < zf(k) < h - 0.1:
                         band(trim, F, a0, a1, zf(k) - 0.06, zf(k) + 0.06, holes, 0.025, 2)
@@ -679,18 +707,18 @@ def build(M, C):
     for x, y, z0, z1 in DOWNPIPES:
         fr.cyl((x, y, z0), (x, y, z1), 0.07, mat=1, seg=10)
     bay(T, C, walls, trim, fr, CY_F, True)
-    rear_door(T, C, fr)
+    rear_bay(T, C, walls, trim, fr)
     dome(T, C, walls, trim)
     badge(T, C, trim)
     for mb in (walls, trim, det):
         weld(mb)
-    for mb in (walls, trim, fr, gl, det):
+    for mb in (walls, trim, fr, gl, gn, det):
         mb.finish(recalc=False)
 
 
 def bay(T, C, walls, trim, fr, cy, front):
     """Half-cylinder glass bay on the centre block, with the open porch, the flat glass door wall and
-    the fan of steps. The front one carries the motto; the rear one (GUESS: mirrored) has none."""
+    the fan of steps, carrying the motto (used for the front; the rear is rear_bay())."""
     c = (CX, cy)
     a0, a1 = (math.pi, 2 * math.pi) if front else (0.0, math.pi)
     sfx = 'f' if front else 'r'
@@ -765,32 +793,147 @@ def bay(T, C, walls, trim, fr, cy, front):
                      (math.pi / 2, 0, a - math.radians(270)), T['gold'], C, extrude=0.025)
 
 
-def rear_door(T, C, fr):
-    """Flat glass door on the rear axis (owner: where the front door looks through), a landing and a flight
-    of steps down to the ground. GUESSES: width, leaves, the number of steps."""
-    y = CY_R - 0.25                              # glass at the back of the reveal
-    x0, x1 = CX - REAR_DOOR / 2, CX + REAR_DOOR / 2
-    z1 = Z0 + 3.0
+def _rc(phi):
+    """Distance from the rear bay axis (CX, CY_R) to the canopy edge in plan direction phi
+    (0 = +x along the wall, pi/2 = straight out to the south). The canopy circle is centred RC_E behind
+    the wall."""
+    uy = math.sin(phi)
+    return -RC_E * uy + math.sqrt(RC_R ** 2 - RC_E ** 2 * (1 - uy ** 2))
+
+
+def rear_bay(T, C, walls, trim, fr):
+    """The rear (south) entrance, owner photos 2026-12-16: a half-cylinder of near-black blue glass from
+    the canopy to the wings' roof line, a thick curved canopy of light stone panels on four round grey
+    columns, a flat glass door wall under it, and a wide fan of shallow granite steps.
+    GUESSES: the canopy's plan curve (from the topdown drone shot), the panel joint spacing, the door
+    leaves, the exact step count (the photos show about nine to twelve shallow steps)."""
+    c = (CX, CY_R)
+    zs, zt = PORCH_Z
+    N = 72
+    # the glass half-cylinder, dark mullions and a dark spandrel ring at every floor
+    g = MB('teach_bay_glass_r', [T['glass_navy']], C)
+    tube(g, c, RB_R, zt, RB_TOP, 0, seg=48, a0=0.0, a1=math.pi)
+    g.finish(recalc=False)
+    for i in range(16):
+        rbox(fr, c, math.pi * (i + 0.5) / 16, RB_R - 0.02, RB_R + 0.06, 0.05, zt, RB_TOP, 4)
+    for k in range(2, 6):
+        z = zf(k)
+        tube(fr, c, RB_R + 0.05, z - 0.1, z + 0.08, 4, seg=48, a0=0.0, a1=math.pi)
+        annulus(fr, c, RB_R, RB_R + 0.05, z + 0.08, 4, True, seg=48, a0=0.0, a1=math.pi)
+        annulus(fr, c, RB_R, RB_R + 0.05, z - 0.1, 4, False, seg=48, a0=0.0, a1=math.pi)
+    # white coping round the top of the glass, tiled half-disc roof inside it (drone shots: a red roof
+    # inside a light rim), level with the wings' coping, just under the 6th-storey window
+    ztop = RB_TOP + 0.45
+    tube(trim, c, RB_R + 0.06, RB_TOP, ztop, 0, seg=48, a0=0.0, a1=math.pi)
+    annulus(trim, c, RB_R, RB_R + 0.06, RB_TOP, 0, False, seg=48, a0=0.0, a1=math.pi)
+    annulus(trim, c, RB_R - T_PAR, RB_R + 0.06, ztop, 0, True, seg=48, a0=0.0, a1=math.pi)
+    tube(trim, c, RB_R - T_PAR, RB_TOP + 0.15, ztop, 0, seg=48, a0=0.0, a1=math.pi, out=False)
+    annulus(walls, c, 0.0, RB_R - T_PAR, RB_TOP + 0.15, 4, True, seg=24, a0=0.0, a1=math.pi)
+
+    # canopy: soffit, the stone band (panel joints), a white cap, the roof deck inside an upstand
+    p = MB('teach_porch_r', [T['canopy'], T['granite'], T['plaster'], T['joint'], T['trim'], T['riser']], C)
+    phis = [math.pi * i / N for i in range(N + 1)]
+    rcs = [_rc(a) for a in phis]
+
+    def P(a, r, z):
+        return (CX + r * math.cos(a), CY_R + r * math.sin(a), z)
+
+    def nrm(a):
+        """Outward normal of the canopy band at plan direction a (radial from the canopy centre)."""
+        q = Vector(P(a, _rc(a), 0.0)) - Vector((CX, CY_R - RC_E, 0.0))
+        return q.normalized()
+
+    c0 = (CX, CY_R, zs)
+    for i in range(N):
+        a, b = phis[i], phis[i + 1]
+        ra, rb = rcs[i], rcs[i + 1]
+        n = nrm((a + b) / 2)
+        face_n(p, [c0, P(a, ra, zs), P(b, rb, zs)], -Z, 2)                                     # soffit
+        face_n(p, [P(a, ra, zs), P(b, rb, zs), P(b, rb, zt - 0.06), P(a, ra, zt - 0.06)], n, 0)  # band
+        # white cap: lip, face, top (over the upstand)
+        ea, eb = ra + 0.04, rb + 0.04
+        face_n(p, [P(a, ra, zt - 0.06), P(b, rb, zt - 0.06), P(b, eb, zt - 0.06), P(a, ea, zt - 0.06)], -Z, 4)
+        face_n(p, [P(a, ea, zt - 0.06), P(b, eb, zt - 0.06), P(b, eb, zt + 0.08), P(a, ea, zt + 0.08)], n, 4)
+        ia, ib = ra - 0.28, rb - 0.28
+        face_n(p, [P(a, ia, zt + 0.08), P(b, ib, zt + 0.08), P(b, eb, zt + 0.08), P(a, ea, zt + 0.08)], Z, 4)
+        face_n(p, [P(a, ia, RC_DECK), P(b, ib, RC_DECK), P(b, ib, zt + 0.08), P(a, ia, zt + 0.08)], -n, 0)
+        face_n(p, [P(a, RB_R + 0.1, RC_DECK), P(b, RB_R + 0.1, RC_DECK), P(b, ib, RC_DECK), P(a, ia, RC_DECK)], Z, 2)
+        # horizontal joint between the two courses of panels
+        zm = (zs + zt - 0.06) / 2
+        face_n(p, [P(a, ra + 0.006, zm - 0.012), P(b, rb + 0.006, zm - 0.012), P(b, rb + 0.006, zm + 0.012),
+                   P(a, ra + 0.006, zm + 0.012)], n, 3)
+    # flashing where the glass rises out of the deck
+    tube(p, c, RB_R + 0.1, RC_DECK, zt + 0.05, 4, seg=48, a0=0.0, a1=math.pi)
+    annulus(p, c, RB_R, RB_R + 0.1, zt + 0.05, 4, True, seg=48, a0=0.0, a1=math.pi)
+    # vertical panel joints, about every 1.25 m along the band
+    L = sum(math.dist(P(phis[i], rcs[i], 0)[:2], P(phis[i + 1], rcs[i + 1], 0)[:2]) for i in range(N))
+    nj = round(L / 1.25)
+    acc, j, want = 0.0, 1, L / nj
+    for i in range(N):
+        seg = math.dist(P(phis[i], rcs[i], 0)[:2], P(phis[i + 1], rcs[i + 1], 0)[:2])
+        while j < nj and acc + seg >= j * want:
+            a = phis[i] + (phis[i + 1] - phis[i]) * (j * want - acc) / seg
+            n = nrm(a)
+            t = Vector((-n.y, n.x, 0.0)) * 0.012
+            q = Vector(P(a, _rc(a), 0.0)) + n * 0.006
+            face_n(p, [(q - t).to_tuple()[:2] + (zs,), (q + t).to_tuple()[:2] + (zs,),
+                       (q + t).to_tuple()[:2] + (zt - 0.06,), (q - t).to_tuple()[:2] + (zt - 0.06,)], n, 3)
+            j += 1
+        acc += seg
+    # four round grey columns, dark base rings (photo: two in front of the doors, one at each end)
+    for d in (-68, -30, 30, 68):
+        a = math.pi / 2 + math.radians(d)
+        r = _rc(a) - 0.75
+        x, y = CX + r * math.cos(a), CY_R + r * math.sin(a)
+        p.cyl((x, y, Z0), (x, y, zs), 0.3, mat=0, seg=24)
+        p.cyl((x, y, Z0), (x, y, Z0 + 0.22), 0.34, mat=3, seg=24)
+
+    # landing at the floor level under the canopy, then the fan of steps (concentric with the canopy);
+    # the step ends run into the wing walls
+    cc = (CX, CY_R - RC_E)
+    yc = 111.85
+
+    def arc(rho, M=96):
+        s0 = math.asin(max(-1.0, min(1.0, (yc - cc[1]) / rho)))
+        return [(cc[0] + rho * math.cos(s0 + (math.pi - 2 * s0) * k / M),
+                 cc[1] + rho * math.sin(s0 + (math.pi - 2 * s0) * k / M)) for k in range(M + 1)]
+    outer = arc(RF_R0)
+    mid = (CX, yc, Z0)
+    for (x0, y0), (x1, y1) in zip(outer, outer[1:]):
+        face_n(p, [mid, (x0, y0, Z0), (x1, y1, Z0)], Z, 1)
+    z_prev = Z0
+    for k in range(RF_N):
+        ra, rb = RF_R0 + k * RF_STEP, RF_R0 + (k + 1) * RF_STEP
+        z = Z0 - (k + 1) * RF_RISE
+        A, B = arc(ra), arc(rb)
+        for i in range(len(A) - 1):
+            face_n(p, [(*A[i], z), (*A[i + 1], z), (*B[i + 1], z), (*B[i], z)], Z, 1)
+            out_n = Vector(((A[i][0] + A[i + 1][0]) / 2 - cc[0], (A[i][1] + A[i + 1][1]) / 2 - cc[1], 0)).normalized()
+            face_n(p, [(*A[i], z), (*A[i + 1], z), (*A[i + 1], z_prev), (*A[i], z_prev)], out_n, 5)
+        z_prev = z
+    B = arc(RF_R0 + RF_N * RF_STEP)
+    for i in range(len(B) - 1):
+        out_n = Vector(((B[i][0] + B[i + 1][0]) / 2 - cc[0], (B[i][1] + B[i + 1][1]) / 2 - cc[1], 0)).normalized()
+        face_n(p, [(*B[i], 0.0), (*B[i + 1], 0.0), (*B[i + 1], z_prev), (*B[i], z_prev)], out_n, 5)
+    weld(p)
+    p.finish(recalc=False)
+
+    # the flat glass door wall under the canopy (photo: dark frames, two tiers of panes)
+    x0, x1 = CX - RB_R, CX + RB_R
+    y = CY_R - 0.15
     d = MB('teach_door_glass_r', [T['glass']], C)
-    face_n(d, [(x0, y, Z0), (x1, y, Z0), (x1, y, z1), (x0, y, z1)], Vector((0, 1, 0)), 0)
+    face_n(d, [(x0, y, Z0), (x1, y, Z0), (x1, y, zs), (x0, y, zs)], Vector((0, 1, 0)), 0)
     d.finish(recalc=False)
-    N = 4
-    w = (x1 - x0) / N
-    for zz in (Z0, Z0 + 2.4, z1 - 0.1):
-        fr.box(x0, y - 0.02, zz, x1, y + 0.1, zz + 0.1, 2)
-    for i in range(N + 1):
-        fr.box(x0 + i * w - 0.06, y - 0.02, Z0, x0 + i * w + 0.06, y + 0.1, z1, 2)
-    for i in (1, 3):
-        xh = x0 + i * w + (-0.14 if i == 1 else 0.14)
+    n = 8
+    w = (x1 - x0) / n
+    yo, yi = y - 0.02, y + 0.1
+    for zz in (Z0, Z0 + 2.7, zs - 0.1):                     # rails (bottom, door head, top)
+        fr.box(x0, yo, zz, x1, yi, zz + 0.1, 4)
+    for i in range(n + 1):                                    # stiles
+        fr.box(x0 + i * w - 0.06, yo, Z0, x0 + i * w + 0.06, yi, zs, 4)
+    for i in range(n):                                        # pull handles at the meeting stiles
+        xh = x0 + (i + 1) * w - 0.14 if i % 2 == 0 else x0 + i * w + 0.14
         fr.cyl((xh, y + 0.16, Z0 + 0.8), (xh, y + 0.16, Z0 + 1.9), 0.02, mat=2, seg=8)
-    p = MB('teach_porch_r', [T['granite']], C)
-    W = REAR_DOOR / 2 + 1.6
-    p.box(CX - W, CY_R, 0.0, CX + W, CY_R + 1.6, Z0, 0)                   # landing
-    n = 3
-    for k in range(n):                                                    # steps down to the ground
-        p.box(CX - W - 0.3 * (k + 1), CY_R + 1.6 + 0.35 * k, 0.0, CX + W + 0.3 * (k + 1), CY_R + 1.6 + 0.35 * (k + 1),
-              Z0 * (n - k - 1) / n + 0.001, 0)
-    p.finish()
 
 
 def dome(T, C, walls, trim):

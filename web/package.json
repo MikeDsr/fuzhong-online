@@ -8,7 +8,8 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "slim": "node tools/slim.mjs public/assets/campus/scene.glb",
-    "nav": "node tools/navgrid.mjs"
+    "nav": "node tools/navgrid.mjs",
+    "tiers": "node tools/tiers.mjs public/assets/campus"
   },
   "keywords": [],
   "author": "",

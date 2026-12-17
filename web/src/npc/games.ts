@@ -19,10 +19,17 @@ export const BAD = {                        // badminton court A (6.1 x 13.4, ne
   court: [-120.5, 187.0] as [number, number], w: 6.1, l: 13.4, netY: 187.0, netTop: 1.524, ground: -2.45,
 };
 export const BALL_R = 0.12;
+/** Table tennis: the middle of the three blue tables behind the north fence (sports.py tables(); the
+ *  heights were measured in the baked scene: paving 0.53, table top 1.26, net top 1.42). The table runs
+ *  along x (2.74 x 1.525), the net across it at x = table[0]. */
+export const PONG = {
+  table: [-24.5, 33.0] as [number, number], halfL: 1.37, halfW: 0.7625, ground: 0.53, top: 1.26, netTop: 1.42, netHalf: 0.85,
+};
+export const PONG_R = 0.02;
 
 export interface Play {
   x: number; y: number; dx: number; dy: number; moving: number;
-  act: 'dribble' | 'shoot' | 'guard' | 'idle' | 'ready' | 'swing' | 'run';
+  act: 'dribble' | 'shoot' | 'guard' | 'idle' | 'ready' | 'swing' | 'run' | 'pready' | 'drive';
   u: number;          // 0..1 through the act (shoot: lift, swing: stroke)
   jump: number;       // metres off the ground
 }
@@ -66,6 +73,23 @@ export function makeRacket(frameColor: number) {
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
   g.add(grip, shaft, frame, strings);
   return g;                  // handle end at the origin, head along +y
+}
+
+/** A table-tennis bat: wooden handle, red rubber on one face, black on the other. */
+export function makePaddle() {
+  const g = new THREE.Group();
+  const wood = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.1, 0.02).translate(0, 0.05, 0),
+    new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 0.7 }));
+  const red = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.006, 20).rotateX(Math.PI / 2).scale(1, 1.08, 1).translate(0, 0.17, 0.004),
+    new THREE.MeshStandardMaterial({ color: 0xb8201e, roughness: 0.6 }));
+  const black = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.006, 20).rotateX(Math.PI / 2).scale(1, 1.08, 1).translate(0, 0.17, -0.004),
+    new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.6 }));
+  g.add(wood, red, black);
+  return g;                  // handle end at the origin, blade along +y
+}
+
+export function makePongBall() {
+  return new THREE.Mesh(new THREE.SphereGeometry(PONG_R, 12, 8), new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.5 }));
 }
 
 // ------------------------------------------------------------------ basketball, one on one
@@ -220,4 +244,75 @@ export function badminton(T: number, who: number, out: Play, shuttle: THREE.Obje
   if (dir.lengthSq() > 1e-8 && !(missed && s >= 1)) shuttle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
   else shuttle.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
   shuttle.visible = u < n * HIT + 4;
+}
+
+// ------------------------------------------------------------------ table tennis rally
+const PHIT = 0.85;           // seconds between strokes
+const PRALLY = 14;           // a rally (and the pause after it) every 14 s
+
+/** Stroke k of rally r: which end hits it (0: -x end), where the bat meets the ball (Blender x, y, three y). */
+function pstroke(r: number, k: number) {
+  const side = (r + k) % 2, sgn = side === 0 ? -1 : 1;
+  const [cx, cy] = PONG.table;
+  return { side, sgn, x: cx + sgn * (PONG.halfL + 0.25 + hash(80, r, k) * 0.35), y: cy + (hash(81, r, k) - 0.5) * 1.1,
+    h: PONG.top + 0.18 + hash(82, r, k) * 0.15 };
+}
+/** Where stroke k bounces on the other half. */
+function pbounce(r: number, k: number, sgnHitter: number) {
+  const [cx, cy] = PONG.table;
+  return { x: cx - sgnHitter * (0.35 + hash(83, r, k) * 0.85), y: cy + (hash(84, r, k) - 0.5) * 1.2 };
+}
+
+export function pingpong(T: number, who: number, out: Play, ball: THREE.Object3D) {
+  const r = Math.floor(T / PRALLY), u = T - r * PRALLY;
+  const n = 5 + Math.floor(hash(85, r) * 8);     // strokes this rally; the next one is missed
+  const k = Math.min(n, Math.floor(u / PHIT));
+  const sgn = who === 0 ? -1 : 1;
+  const [cx, cy] = PONG.table;
+  // where to stand for a stroke: behind and to the left of where the bat meets the ball (facing the net)
+  const stand = (s: { x: number; y: number }): [number, number] => [s.x + sgn * 0.45, s.y - sgn * 0.3];
+  const base: [number, number] = [cx + sgn * (PONG.halfL + 0.7), cy];
+  let target = base, tHit = Infinity, prevT = -Infinity;
+  for (let j = 0; j <= n; j++) {
+    const s = pstroke(r, j);
+    if (s.side !== who) continue;
+    const tj = j * PHIT;
+    if (tj >= u - 0.2 && j < n) { target = stand(s); tHit = tj; break; }
+    prevT = tj;
+  }
+  const span = Math.max(0.35, tHit - Math.max(prevT, tHit - 2 * PHIT));
+  const f = tHit === Infinity ? 1 : ease(Math.min(1, Math.max(0, 1 - (tHit - u) / span)));
+  const from = prevT > -Infinity ? stand(pstroke(r, Math.round(prevT / PHIT))) : base;
+  out.x = lerp(from[0], target[0], f); out.y = lerp(from[1], target[1], f);
+  out.dx = -sgn; out.dy = 0;                     // facing the net
+  out.moving = f > 0.05 && f < 0.95 ? 1.6 : 0; out.jump = 0;
+  const dt = u - tHit;
+  out.act = tHit !== Infinity && dt > -0.3 && dt < 0.25 ? 'drive' : 'pready';
+  out.u = Math.min(1, Math.max(0, (dt + 0.3) / 0.55));
+  if (u > n * PHIT + 1.5) { out.act = 'idle'; out.moving = 0; }
+  if (who !== 0) return;
+  // the ball: bat → bounce on the other half → the other bat; the last one bounces past him to the floor
+  const a = pstroke(r, k), b = pbounce(r, k, a.sgn), c = pstroke(r, k + 1);
+  const tb = 0.45 * PHIT, top = PONG.top + PONG_R;
+  const v = u - k * PHIT;
+  const p = new THREE.Vector3();
+  if (v < tb) {
+    const t = v / tb;
+    const tn = Math.abs(a.x - cx) / Math.abs(a.x - b.x);          // where it crosses the net
+    const yn = lerp(a.h, top, tn);
+    const arc = Math.max(0.16, (PONG.netTop + 0.05 - yn) / (4 * tn * (1 - tn)));
+    p.set(lerp(a.x, b.x, t), lerp(a.h, top, t) + arc * 4 * t * (1 - t), -lerp(a.y, b.y, t));
+  } else if (k < n) {
+    const t = Math.min(1, (v - tb) / (PHIT - tb));
+    p.set(lerp(b.x, c.x, t), lerp(top, c.h, t) + 0.14 * 4 * t * (1 - t), -lerp(b.y, c.y, t));
+  } else {                                         // missed: on past the end and down to the paving
+    const fall = top - PONG.ground - PONG_R;
+    const wg = (1.6 + Math.sqrt(1.6 * 1.6 + 19.6 * fall)) / 9.8;  // time to the paving
+    const w = Math.min(v - tb, wg);
+    const dir = (b.y - a.y) / (b.x - a.x);
+    const dx = -a.sgn * 3.6 * w;                  // fast enough to be off the end before it drops
+    p.set(b.x + dx, top + 1.6 * w - 4.9 * w * w, -(b.y + dir * dx));
+  }
+  ball.position.copy(p);
+  ball.visible = u < n * PHIT + 3;
 }

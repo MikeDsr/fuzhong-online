@@ -94,10 +94,11 @@ export class Grass {
   private mat: THREE.ShaderMaterial;
   private R: number;
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, lowEnd: boolean) {
-    this.R = lowEnd ? 8 : 13;
+  /** level (src/tier.ts): 0 computers (v1.2), 1 a little sparser and nearer (中), 2 phones (v1.2 on phones). */
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, level: 0 | 1 | 2) {
+    this.R = [13, 11, 8][level];
     const S = 2 * this.R + 2;
-    const G = lowEnd ? 140 : 300;                  // blades per side of the square (~60 / ~115 per m²)
+    const G = [300, 220, 140][level];              // blades per side of the square (~115 / ~85 / ~60 per m²)
     const ground = this.captureGround(renderer, scene);
 
     // one blade: 3 segments, 7 vertices (x = side -1..1, y = 0..1 along the blade)
@@ -173,6 +174,14 @@ export class Grass {
     scene.background = bg;
     for (const o of turf) o.layers.disable(LAYER);
     return rt.texture;
+  }
+
+  /** Take the blades out of the scene and free them (the tier stepped down: made again sparser). */
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    for (const u of Object.values(this.mat.uniforms)) if (u.value instanceof THREE.Texture) u.value.dispose();
+    this.mat.dispose();
   }
 
   update(time: number, camPos: THREE.Vector3, player: THREE.Vector3) {

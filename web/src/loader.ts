@@ -4,7 +4,12 @@
  * worker (public/sw.js) so a second visit loads from the device.
  */
 
-export interface Manifest { scene: 'campus' | 'gate'; files: Record<string, { size: number; hash: string }> }
+export interface Manifest {
+  scene: 'campus' | 'gate';
+  files: Record<string, { size: number; hash: string }>;
+  scenes?: Record<string, string>;     // quality tier -> its scene model (src/tier.ts)
+  tiers?: Record<string, string[]>;    // quality tier -> the files it downloads
+}
 
 const CACHE = 'fz-assets-v1';
 
@@ -12,17 +17,23 @@ export class Downloads {
   private got = new Map<string, number>();
   private jobs = new Map<string, Promise<ArrayBuffer>>();
   readonly total: number;
+  /** The files this quality tier needs (all of them for an older manifest without tiers). */
+  readonly list: string[];
+  /** This tier's scene model. */
+  readonly sceneFile: string;
 
-  constructor(readonly manifest: Manifest, private onBytes: (loaded: number, total: number) => void) {
-    this.total = Object.values(manifest.files).reduce((s, f) => s + f.size, 0);
+  constructor(readonly manifest: Manifest, private onBytes: (loaded: number, total: number) => void, tier: string) {
+    this.list = manifest.tiers?.[tier] ?? Object.keys(manifest.files);
+    this.sceneFile = manifest.scenes?.[tier] ?? `assets/${manifest.scene}/scene.glb`;
+    this.total = this.list.reduce((s, rel) => s + (manifest.files[rel]?.size ?? 0), 0);
   }
 
-  static async open(onBytes: (loaded: number, total: number) => void) {
+  static async open(onBytes: (loaded: number, total: number) => void, tier: string) {
     const m: Manifest = await fetch('./manifest.json', { cache: 'no-store' }).then((r) => {
       if (!r.ok) throw new Error(`manifest.json: HTTP ${r.status}`);
       return r.json();
     });
-    return new Downloads(m, onBytes);
+    return new Downloads(m, onBytes, tier);
   }
 
   /** URL with the content hash, so a changed file is a new URL (and the old copy is never used). */
@@ -33,8 +44,8 @@ export class Downloads {
 
   has(rel: string) { return rel in this.manifest.files; }
 
-  /** Start every download at once (the browser runs them side by side). */
-  startAll() { for (const rel of Object.keys(this.manifest.files)) this.get(rel); }
+  /** Start every download of this tier at once (the browser runs them side by side). */
+  startAll() { for (const rel of this.list) this.get(rel); }
 
   get(rel: string): Promise<ArrayBuffer> {
     let job = this.jobs.get(rel);
@@ -48,7 +59,7 @@ export class Downloads {
 
   private report() {
     let n = 0;
-    for (const [rel, b] of this.got) n += Math.min(b, this.manifest.files[rel]?.size ?? b);
+    for (const [rel, b] of this.got) if (this.list.includes(rel)) n += Math.min(b, this.manifest.files[rel]?.size ?? b);
     this.onBytes(n, this.total);
   }
 

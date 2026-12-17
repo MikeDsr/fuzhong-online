@@ -15,6 +15,9 @@ export interface Profile {
   name: string;
   sens: number;        // mouse / drag sensitivity multiplier
   showFps: boolean;
+  quality: 'auto' | 'high' | 'mid' | 'low';   // 画质 (src/tier.ts); takes effect on the next start
+  // 自动 ran slow on this graphics chip: it starts at this tier from now on (src/tier.ts, TierWatch)
+  autoCap: { gpu: string; tier: 'mid' | 'low' } | null;
 }
 
 export const HAIRS: Record<Gender, [string, string][]> = {
@@ -33,6 +36,8 @@ export const DEFAULT_PROFILE: Profile = {
   name: '',
   sens: 1,
   showFps: true,
+  quality: 'auto',
+  autoCap: null,
 };
 
 const KEY = 'fz-profile-v1';
@@ -50,6 +55,9 @@ function clean(p: any): Profile {
     name: typeof p?.name === 'string' ? p.name.slice(0, 12) : d.name,
     sens: typeof p?.sens === 'number' && p.sens >= 0.2 && p.sens <= 3 ? p.sens : d.sens,
     showFps: typeof p?.showFps === 'boolean' ? p.showFps : d.showFps,
+    quality: ['auto', 'high', 'mid', 'low'].includes(p?.quality) ? p.quality : d.quality,
+    autoCap: typeof p?.autoCap?.gpu === 'string' && (p.autoCap.tier === 'mid' || p.autoCap.tier === 'low')
+      ? { gpu: p.autoCap.gpu, tier: p.autoCap.tier } : null,
   };
 }
 

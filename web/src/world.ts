@@ -34,8 +34,23 @@ export class World {
     this.setupSky();
   }
 
+  private sky!: Sky;
+
+  /**
+   * 中 / 低 (src/tier.ts): draw the sky once into a cube texture and show that as the background, instead
+   * of running the sky shader for every sky pixel every frame. The sun does not move, so it looks the same.
+   */
+  bakeSky(size: number) {
+    const rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false });
+    const s = new THREE.Scene();
+    s.add(this.sky);                               // (taken out of the campus scene)
+    new THREE.CubeCamera(1, 3000, rt).update(this.renderer, s);
+    this.scene.background = rt.texture;
+  }
+
   private setupSky() {
     const sky = new Sky();
+    this.sky = sky;
     sky.scale.setScalar(2500); // box corners must stay inside the camera far plane (3000)
     const u = sky.material.uniforms;
     u['turbidity'].value = 3;
@@ -60,15 +75,16 @@ export class World {
   }
 
   /**
-   * dir: 'assets/campus' or 'assets/gate'. get(file) gives a file's bytes (src/loader.ts: all start-up
+   * dir: 'assets/campus' or 'assets/gate'; sceneFile: the tier's model in it. get(file) gives a file's bytes (src/loader.ts: all start-up
    * downloads run side by side and feed one loading bar). onStage reports the steps after the download.
    */
-  async load(dir: string, get: (rel: string) => Promise<ArrayBuffer>, onStage: (s: 'decode' | 'setup') => void = () => {}) {
+  async load(dir: string, get: (rel: string) => Promise<ArrayBuffer>, onStage: (s: 'decode' | 'setup') => void = () => {},
+    sceneFile = `${dir}/scene.glb`) {
     const draco = new DRACOLoader().setDecoderPath('./draco/');
     const loader = new GLTFLoader().setDRACOLoader(draco);
     const meta = await get(`${dir}/bake.json`)
       .then((b) => JSON.parse(new TextDecoder().decode(b))).catch(() => ({}));
-    const glb = await get(`${dir}/scene.glb`);
+    const glb = await get(sceneFile);               // scene.glb, or scene_low.glb for the 低 tier (src/tier.ts)
     onStage('decode');
     const gltf = await loader.parseAsync(glb, `./${dir}/`);
     const s = Number(meta.hdrScale ?? 8);
@@ -141,6 +157,12 @@ export class World {
       } else if (name.startsWith('school_badge')) {
         // the school badge image, lit live
         mesh.material = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.55, metalness: 0 });
+      } else if (name.startsWith('glass_navy')) {
+        // the rear bay of the teaching building: near-black blue glass (owner photos), a darker, bluer
+        // version of glass_dark
+        mesh.material = new THREE.MeshStandardMaterial({
+          color: 0x2c4466, roughness: 0.05, metalness: 0.94, envMapIntensity: 5,
+        });
       } else if (name.startsWith('glass_dark')) {
         mesh.material = new THREE.MeshStandardMaterial({
           // tinted window glass: mostly a sky reflection (the scene env is scaled to 0.12, so boost it here)

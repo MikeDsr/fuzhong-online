@@ -197,8 +197,9 @@ def objects(M, C, granite):
     for x, y in D['bollards']:
         f.cyl((x, y, 0.0), (x, y, 0.85), 0.085, mat=5, seg=16)
         f.cyl((x, y, 0.85), (x, y, 0.9), 0.07, mat=5, seg=16)
-    (x0, y0), (x1, y1) = D['yellow_line']
-    f.box(x0, y0 - 0.075, Z_ROAD, x1, y0 + 0.075, Z_ROAD + 0.004, 6)
+    if D.get('yellow_line'):                             # owner: removed from 五城路 (layout_plaza.py)
+        (x0, y0), (x1, y1) = D['yellow_line']
+        f.box(x0, y0 - 0.075, Z_ROAD, x1, y0 + 0.075, Z_ROAD + 0.004, 6)
     for x, y, ang, s in D['stones']:
         f.sphere((x, y, Z_LAWN + 0.02), 0.3 * s / 0.62, mat=8, seg=14, scale=(1.0, 0.7, 0.09))
     f.finish()

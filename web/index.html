@@ -4,6 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>附中Online</title>
+  <!-- phones: opened from the home screen it runs without the browser's bars (iPhone cannot go full screen otherwise) -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="附中Online" />
+  <meta name="theme-color" content="#18221d" />
+  <meta name="format-detection" content="telephone=no" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
@@ -31,7 +38,8 @@
         <span><b>空格</b> 跳</span><span><b>E</b> 开/关门</span><span><b>V</b> 切换视角</span><span><b>M</b> 地图</span>
         <span><b>Tab / Esc</b> 菜单</span>
       </div>
-      <p class="hint touch-only">左下摇杆移动，右侧滑动转视角，右上 ≡ 打开菜单</p>
+      <p class="hint touch-only">左手在屏幕左下按住拖动移动（推到底是跑），右手滑动转视角，右上 ≡ 打开菜单。横屏玩会自动全屏。</p>
+      <p id="ios-tip" class="hint hidden">iPhone 上网页不能全屏：在 Safari 点“分享 → 添加到主屏幕”，从桌面图标打开就没有地址栏了。</p>
     </div>
   </div>
 
@@ -42,6 +50,8 @@
         <nav class="tabs">
           <button data-tab="game" class="on">游戏</button>
           <button data-tab="role">角色</button>
+          <button data-tab="growth">成长</button>
+          <button data-tab="board">佳贤榜</button>
           <button data-tab="intro">游戏介绍</button>
           <button data-tab="about">关于作者</button>
         </nav>
@@ -53,6 +63,8 @@
         <div class="row"><label>视角灵敏度</label><input id="set-sens" type="range" min="0.3" max="2.5" step="0.05" /><span id="set-sens-v" class="val"></span></div>
         <div class="row"><label>视角</label><div class="seg" id="set-view"><button data-v="3">第三人称</button><button data-v="1">第一人称</button></div></div>
         <div class="row"><label>帧率</label><div class="seg" id="set-fps"><button data-v="1">显示</button><button data-v="0">隐藏</button></div></div>
+        <div class="row"><label>画质</label><div class="seg" id="set-quality"><button data-v="auto">自动</button><button data-v="high">高</button><button data-v="mid">中</button><button data-v="low">低</button></div></div>
+        <p id="quality-info" class="qinfo"></p>
         <div class="keys desktop-only">
           <span><b>W A S D</b> 移动</span><span><b>鼠标</b> 转视角</span><span><b>Shift</b> 跑</span>
           <span><b>空格</b> 跳</span><span><b>E</b> 开/关门</span><span><b>V</b> 切换视角</span><span><b>M</b> 地图</span>
@@ -74,10 +86,38 @@
         </div>
       </section>
 
+      <section data-page="growth" class="hidden">
+        <div class="stats">
+          <div class="stat main"><b id="g-total">0</b><span>综合分</span></div>
+          <div class="stat"><b id="g-culture">0</b><span>文化分</span><i>任务系统开发中</i></div>
+          <div class="stat"><b id="g-sports">0</b><span id="g-sports-l">体育分</span><i>运动会最好成绩</i></div>
+        </div>
+        <div id="meet-result" class="meet-result hidden"></div>
+        <div class="btnrow"><button id="sheet-open" class="ghost">查看我的成绩单</button></div>
+        <p class="gsub">运动会</p>
+        <p class="small">连续比完三项：篮球单挑 → 羽毛球 → 乒乓球，每项满分 10 分。中途退出不计成绩；可以反复参加，体育分取最好的一届。</p>
+        <button id="meet-start" class="primary">报名参加运动会</button>
+        <p id="meet-why" class="hint hidden"></p>
+        <ul class="rules">
+          <li><b>篮球单挑</b>攻防各 5 回合：5 + (你的得分 − 他的得分) ÷ 2，最低 0、最高 10</li>
+          <li><b>羽毛球</b>先得 7 分者胜：赢了 10 − 对手得分 × 0.5（7:6 得 7），输了 你的得分 × 0.5（6:7 得 3）</li>
+          <li><b>乒乓球</b>同羽毛球</li>
+        </ul>
+        <p class="gsub">最近成绩</p>
+        <ol id="meet-hist" class="hist"></ol>
+      </section>
+
+      <section data-page="board" class="hidden">
+        <p class="gsub">佳贤榜 · 综合分前十</p>
+        <ol id="board-list" class="board"></ol>
+        <div class="btnrow"><button id="board-png" class="ghost">导出榜单图片</button><button id="board-csv" class="ghost">导出表格（CSV）</button></div>
+        <p class="hint left">排行榜还没有接入服务器，现在只显示本机的成绩。服务器开通后，这里会显示所有玩家的前十名。</p>
+      </section>
+
       <section data-page="intro" class="hidden prose">
         <p>欢迎来到十里店南街21号。</p>
         <p>《附中Online》是一个致力于还原真实西北师大附中校园场景的 3D 开放世界项目。</p>
-        <p class="h">【当前版本 v1.2.0】</p>
+        <p class="h">【当前版本 v1.3.0】</p>
         <p>已完整呈现校园的室外全貌。你可以自定义角色，在熟悉的操场、林荫道和建筑间自由探索。有NPC，可以简单互动，打篮球、打羽毛球等。</p>
         <p class="h">【未来规划】</p>
         <p>后续将逐步开放室内场景、多人联机系统，以及基于校园生活的社团玩法与任务线。</p>
@@ -89,6 +129,14 @@
         <p>2025届附中鸿宇班校友，2025级北航CS在读。</p>
         <p>个人网站：<a href="https://mikedsr.top" target="_blank" rel="noopener">mikedsr.top</a></p>
       </section>
+    </div>
+  </div>
+
+  <div id="sheet" class="screen hidden">
+    <div class="card sheet-card">
+      <img id="sheet-img" alt="" />
+      <div class="sheet-btns"><button id="sheet-save" class="primary">保存图片</button><button id="sheet-close" class="linkbtn">关闭</button></div>
+      <p class="hint touch-only">也可以长按图片保存</p>
     </div>
   </div>
 
@@ -109,6 +157,7 @@
       </div>
     </div>
     <div id="prompt" class="hidden"></div>
+    <div id="toast" class="hidden"></div>
     <div id="fps"></div>
     <button id="btn-menu" class="touch-only" aria-label="菜单">≡</button>
     <div id="minimap-wrap" class="hidden"><canvas id="minimap"></canvas><span class="desktop-only">M 地图</span></div>

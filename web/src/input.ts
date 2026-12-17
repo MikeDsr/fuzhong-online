@@ -73,6 +73,18 @@ export class Input {
       stickEl.setPointerCapture(e.pointerId);
       move(e);
     });
+    // the stick also comes to the thumb: a touch anywhere in the lower left starts it right there
+    const floatStick = (e: PointerEvent) => {
+      this.stick.id = e.pointerId;
+      this.stick.cx = e.clientX; this.stick.cy = e.clientY;
+      const h = stickEl.offsetWidth / 2;
+      stickEl.style.left = `${e.clientX - h}px`;
+      stickEl.style.top = `${e.clientY - h}px`;
+      stickEl.style.bottom = 'auto';
+      stickEl.classList.add('float');
+      stickEl.setPointerCapture(e.pointerId);
+      move(e);
+    };
     const move = (e: PointerEvent) => {
       if (e.pointerId !== this.stick.id) return;
       let dx = e.clientX - this.stick.cx;
@@ -82,18 +94,22 @@ export class Input {
       this.stick.x = dx / R;
       this.stick.y = -dy / R;
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      stickEl.classList.toggle('run', d > R * 0.95);       // pushed to the edge: running (see frame())
     };
     stickEl.addEventListener('pointermove', move);
     const end = (e: PointerEvent) => {
       if (e.pointerId !== this.stick.id) return;
       this.stick.id = -1; this.stick.x = this.stick.y = 0;
       knob.style.transform = '';
+      stickEl.classList.remove('run', 'float');
+      stickEl.style.left = stickEl.style.top = stickEl.style.bottom = '';
     };
     stickEl.addEventListener('pointerup', end);
     stickEl.addEventListener('pointercancel', end);
 
-    // drag anywhere on the canvas to look
+    // drag anywhere on the canvas to look (the lower left starts the stick instead)
     this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.stick.id === -1 && e.clientX < innerWidth * 0.42 && e.clientY > innerHeight * 0.38) { floatStick(e); return; }
       if (this.lookTouch.id !== -1) return;
       this.lookTouch = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
@@ -107,6 +123,12 @@ export class Input {
     this.canvas.addEventListener('pointerup', lend);
     this.canvas.addEventListener('pointercancel', lend);
 
+    // buttons: pressed look and a short buzz (Android) on touch
+    const press = (el: HTMLElement) => {
+      el.addEventListener('pointerdown', () => { el.classList.add('on'); navigator.vibrate?.(8); });
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave'] as const) el.addEventListener(ev, () => el.classList.remove('on'));
+    };
+    for (const id of ['btn-jump', 'btn-use', 'btn-view', 'btn-fire']) press(document.getElementById(id)!);
     const btn = (id: string, fn: () => void) =>
       document.getElementById(id)!.addEventListener('pointerdown', (e) => { e.preventDefault(); fn(); });
     btn('btn-jump', () => (this.jump = true));

@@ -431,6 +431,36 @@ def hedge(name, ring, H, seed, coll, leaf='leaf_box', zfun=None, density=110.0):
     return ob, (cx, cy)
 
 
+def topiary(name, R, H, seed, coll, leaf='leaf_box', density=110.0):
+    """A clipped round shrub (owner photos of the teaching building's rear steps): an opaque dark core
+    (a slightly squashed ball, also the collider in the web) dressed with small-leaf cards on its surface.
+    R = radius across, H = height. Local coords, base at z = 0."""
+    r = random.Random(seed)
+    t = Tree(name)
+    zc = H / 2
+    sx, sz = R - 0.07, H / 2 - 0.07
+    res = bmesh.ops.create_uvsphere(t.bm, u_segments=16, v_segments=10, radius=1.0,
+                                    matrix=Matrix.Translation((0, 0, zc)) @ Matrix.Diagonal((sx, sx, sz, 1)))
+    for f in {f for v in res['verts'] for f in v.link_faces}:
+        f.material_index = 0
+        f.smooth = True
+        for lp in f.loops:
+            lp[t.col] = (1, 1, 1, 1)
+    area = 4 * math.pi * (((R * R) ** 1.6 + 2 * (R * H / 2) ** 1.6) / 3) ** (1 / 1.6)   # ellipsoid (Thomsen)
+    for _ in range(int(area * density)):
+        v = _rng_unit(r).normalized()
+        if v.z < -0.75:                          # nothing on the underside that sits on the ground
+            continue
+        nrm = Vector((v.x / R, v.y / R, v.z / (H / 2))).normalized()
+        p = Vector((v.x * R, v.y * R, zc + v.z * H / 2)) * 1.0 + nrm * r.uniform(-0.05, 0.015)
+        if r.random() < 0.025:                   # an unclipped shoot
+            p += nrm * r.uniform(0.05, 0.16)
+        ao = 0.42 + 0.55 * max(0.0, (v.z + 1) / 2) ** 0.8
+        t.card(p, nrm + _rng_unit(r) * 0.6, _rng_unit(r), r.uniform(0.17, 0.27), r.randrange(4), ao, nrm)
+    ob = t.finish(name, [_mat_hedgecore(), _mat_leaf(leaf)], coll)
+    return ob
+
+
 def _mat_culm():
     m = bpy.data.materials.get('tree_bamboo_culm')
     if m:

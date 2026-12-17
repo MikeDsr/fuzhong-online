@@ -97,10 +97,12 @@ def opening(a, R, zc, n=20):
     return pts
 
 
-def wall_run(mb, p0, u, L, t, h, gates=(), m=0, m_rev=None, band=None, z0=0.0, top=None):
+def wall_run(mb, p0, u, L, t, h, gates=(), m=0, m_rev=None, band=None, z0=0.0, top=None, ends=False):
     """Wall from p0 along unit u (horizontal), length L, thickness t (centred), height h, with openings
     gates = [(s_centre, a, R, zc)] down to the ground. m_rev = material of the reveals; band = (width,
-    material) for a raised surround on both faces."""
+    material) for a raised surround on both faces. ends: also close the two vertical end faces; off by
+    default, since every wall here ends against a pier, a pillar or a house, whose own face would lie in
+    the same plane and flicker (z-fighting) in the web."""
     p0, u = Vector((p0[0], p0[1], 0.0)), Vector((u[0], u[1], 0.0)).normalized()
     nrm = Vector((-u.y, u.x, 0.0))
     outline = [(0.0, 0.0)]
@@ -117,12 +119,15 @@ def wall_run(mb, p0, u, L, t, h, gates=(), m=0, m_rev=None, band=None, z0=0.0, t
         for tri in tessellate_polygon([[Vector((s, z, 0)) for s, z in outline]]):
             f = bm.faces.new([vs[i] for i in tri])
             f.material_index = m
+            f.normal_update()                       # (faces.new leaves the normal at zero)
             if (f.normal.dot(nrm) > 0) != (side > 0):
                 f.normal_flip()
     n = len(outline)
     for i in range(n):
         j = (i + 1) % n
         (s0, z0_), (s1, z1_) = outline[i], outline[j]
+        if not ends and s0 == s1 and s0 in (0.0, L):
+            continue
         is_rev = any(a <= i < b for a, b in rev)
         f = _quad(mb, [W(s0, z0_, -1), W(s1, z1_, -1), W(s1, z1_, 1), W(s0, z0_, 1)],
                   (m_rev if (is_rev and m_rev is not None) else m))
@@ -131,6 +136,7 @@ def wall_run(mb, p0, u, L, t, h, gates=(), m=0, m_rev=None, band=None, z0=0.0, t
         e = Vector((s1 - s0, z1_ - z0_))
         off = Vector((e.y, -e.x)).normalized() * 0.01        # right of the edge (outline is CCW in s,z)
         inside = _pip2((s0 + s1) / 2 + off.x, (z0_ + z1_) / 2 + off.y, outline)
+        f.normal_update()                       # (faces.new leaves the normal at zero)
         fn = f.normal
         want = (u * off.x + Vector((0, 0, off.y))) * (-1 if inside else 1)
         if fn.dot(want) < 0:
@@ -145,6 +151,7 @@ def wall_run(mb, p0, u, L, t, h, gates=(), m=0, m_rev=None, band=None, z0=0.0, t
                 for k in range(len(inner) - 1):
                     q = [inner[k], inner[k + 1], outer[k + 1], outer[k]]
                     f = _quad(mb, [p0 + u * s + nrm * d + Vector((0, 0, z0 + z)) for s, z in q], bm_)
+                    f.normal_update()                       # (faces.new leaves the normal at zero)
                     if f.normal.dot(nrm * side) < 0:
                         f.normal_flip()
 
@@ -393,7 +400,35 @@ def pond(C, M):
             t = (nx - a).normalized()
             n = Vector((t.y, -t.x, 0))                      # CCW ring: right side = outside
             pts.append((q[0] + n.x * 0.22, q[1] + n.y * 0.22))
-        balustrade(b, pts, closed=True, z0=0.3, h=0.8)
+        B = D.get('pond_bridge')
+        if not B:
+            balustrade(b, pts, closed=True, z0=0.3, h=0.8)
+            continue
+        # where the footbridge lands on the walk the balustrade stops (both banks of the pond's arm)
+        gap = lambda q: B['x'][0] < q[0] < B['x'][1] and abs(q[1] - B['y']) < B['w'] / 2 + 0.15
+        dense = []                                          # (the arm's sides are long straight edges)
+        for i, q in enumerate(pts):
+            r_ = pts[(i + 1) % len(pts)]
+            m = max(1, math.ceil(math.dist(q, r_) / 0.25))
+            dense += [(q[0] + (r_[0] - q[0]) * k / m, q[1] + (r_[1] - q[1]) * k / m) for k in range(m)]
+        pts = dense
+        k0 = next(i for i, q in enumerate(pts) if gap(q))
+        while gap(pts[k0 - 1]):
+            k0 -= 1
+        k0 %= len(pts)
+        order = pts[k0:] + pts[:k0]                         # starts at the first point in a gap
+        runs, cur = [], []
+        for q in order:
+            if gap(q):
+                if len(cur) > 1:
+                    runs.append(cur)
+                cur = []
+            else:
+                cur.append(q)
+        if len(cur) > 1:
+            runs.append(cur)
+        for r_ in runs:
+            balustrade(b, r_, closed=False, z0=0.3, h=0.8)
     b.finish(recalc=False)
     # taihu rock: a few lumpy, holed limestone masses in the water
     x, y = D['rock']
@@ -410,6 +445,100 @@ def pond(C, M):
         for f in {f for v in res['verts'] for f in v.link_faces}:
             f.smooth = True
     rk.finish()
+
+
+def footbridge(C, M):
+    """Small white stone arch bridge over the pond's arm, carrying the pond walk (B站 video 2017, 0:44-0:57;
+    owner 2026-12-16): a gentle hump, an arched opening over the water, solid parapets following the curve,
+    each pierced with a row of hexagonal openings, end posts with round caps.
+    GUESSES: where it is (plaza.json pond_bridge), its size, the number of openings."""
+    B = D.get('pond_bridge')
+    if not B:
+        return
+    x0, x1 = B['x']
+    yc, w, rise = B['y'], B['w'], B['rise']
+    b0, b1 = B['banks']
+    zw = plaza.Z_PAVE
+    L = x1 - x0
+    N = 32
+
+    def top(x):
+        return zw + rise * math.sin(math.pi * min(max((x - x0) / L, 0.0), 1.0))
+    # body: profile in x-z (deck curve on top; the arched opening between the banks below), extruded across
+    xs = [x0 + L * i / N for i in range(N + 1)]
+    prof = [(x, top(x)) for x in xs]
+    ao = [(b0 + (b1 - b0) * i / 16, 0.08 + (top((b0 + b1) / 2) - 0.32) * math.sin(math.pi * i / 16))
+          for i in range(17)]
+    lower = [(x1, zw - 0.25), (b1, -0.05)] + list(reversed(ao)) + [(b0, -0.05), (x0, zw - 0.25)]
+    ring = prof + lower
+    mb = MB('pond_bridge', [M['stone']], C)
+    bm = mb.bm
+    ya, yb = yc - w / 2, yc + w / 2
+    va = [bm.verts.new((x, ya, z)) for x, z in ring]
+    vb = [bm.verts.new((x, yb, z)) for x, z in ring]
+    for tri in tessellate_polygon([[Vector((x, z, 0)) for x, z in ring]]):
+        for vs, flip in ((va, True), (vb, False)):
+            f = bm.faces.new([vs[i] for i in tri])
+            f.normal_update()
+            want = -1 if vs is va else 1
+            if f.normal.y * want < 0:
+                f.normal_flip()
+    n = len(ring)
+    sg = 1 if _area2(ring) > 0 else -1
+    for i in range(n):
+        j = (i + 1) % n
+        f = bm.faces.new((va[i], va[j], vb[j], vb[i]))
+        f.normal_update()
+        dx, dz = ring[j][0] - ring[i][0], ring[j][1] - ring[i][1]
+        if f.normal.dot(Vector((dz * sg, 0, -dx * sg))) < 0:            # out of the solid
+            f.normal_flip()
+    # parapets: a curved solid panel on each side, pierced by a row of hexagonal openings
+    ph, pt = 0.72, 0.14
+    for side in (-1, 1):
+        yo = yc + side * (w / 2 - pt / 2)
+        pa, pb = x0 + 0.35, x1 - 0.35
+        M2 = 24
+        px = [pa + (pb - pa) * i / M2 for i in range(M2 + 1)]
+        outline = [(x, top(x)) for x in px] + [(x, top(x) + ph) for x in reversed(px)]
+        holes = []
+        nh = 5
+        for k in range(nh):
+            cx = pa + (pb - pa) * (k + 0.5) / nh
+            cz = top(cx) + ph * 0.5
+            r = 0.17
+            holes.append([(cx + r * math.cos(math.pi / 3 * m + math.pi / 6) * 1.15,
+                           cz + r * math.sin(math.pi / 3 * m + math.pi / 6)) for m in range(6)])
+        rings2 = [outline] + holes
+        for yy, sgn in ((yo - pt / 2, -1), (yo + pt / 2, 1)):
+            flat = [(x, z) for r_ in rings2 for x, z in r_]
+            for tri in tessellate_polygon([[Vector((x, z, 0)) for x, z in r_] for r_ in rings2]):
+                f = bm.faces.new([bm.verts.new((flat[i][0], yy, flat[i][1])) for i in tri])
+                f.normal_update()
+                if f.normal.y * sgn < 0:
+                    f.normal_flip()
+        for r_, hole in [(outline, False)] + [(h, True) for h in holes]:
+            sg = (1 if _area2(r_) > 0 else -1) * (-1 if hole else 1)
+            for i in range(len(r_)):
+                (xa, za), (xb, zb) = r_[i], r_[(i + 1) % len(r_)]
+                f = bm.faces.new([bm.verts.new(p) for p in ((xa, yo - pt / 2, za), (xb, yo - pt / 2, zb),
+                                                            (xb, yo + pt / 2, zb), (xa, yo + pt / 2, za))])
+                f.normal_update()
+                if f.normal.dot(Vector(((zb - za) * sg, 0, -(xb - xa) * sg))) < 0:   # out of the solid
+                    f.normal_flip()
+        # coping along the top, end posts with round caps
+        for i in range(M2):
+            xa, xb = px[i], px[i + 1]
+            mb.bar(Vector((xa, yo, top(xa) + ph + 0.03)), Vector((xb, yo, top(xb) + ph + 0.03)), 0.2, 0.06, 0)
+        for xp in (x0 + 0.17, x1 - 0.17):
+            mb.box(xp - 0.17, yo - 0.12, top(xp) - 0.05, xp + 0.17, yo + 0.12, top(xp) + ph + 0.12, 0)
+            mb.sphere((xp, yo, top(xp) + ph + 0.24), 0.13, 0, seg=12, scale=(1, 1, 1.1))
+    plaza.weld(mb)
+    mb.finish(recalc=False)                             # (every face is wound out of the solid above)
+
+
+def _area2(r):
+    """Twice the signed area of a 2D ring (> 0: counter-clockwise)."""
+    return sum(r[i][0] * r[(i + 1) % len(r)][1] - r[(i + 1) % len(r)][0] * r[i][1] for i in range(len(r)))
 
 
 def pavilion(C, M):
@@ -613,14 +742,8 @@ def lotus(C, M):
     mb.finish(recalc=False)
 
 
-def sculptures(C, M):
-    """日晷 and 嘉量 south of the teaching building, 孔子 by the 未名湖 (校园赋 notes, 附中十六景 photos).
-    GUESSES: sizes, the 嘉量's form (no photo: a bronze vessel with two small cups on a granite block),
-    the Confucius figure (a simplified robed figure in the sculptor's rough style)."""
-    S = D['sculptures']
-    mb = MB('sculptures', [M['marble'], M['granite_d'], M['bronze'], M['gnomon']], C)
-    # sundial: carved square pedestal, round dial tilted toward the pole (lat. 36 N), dark gnomon
-    x, y, _ = S['sundial']
+def _sundial(mb, x, y):
+    """Carved square pedestal, round dial tilted toward the pole (lat. 36 N), dark gnomon."""
     mb.box(x - 0.75, y - 0.75, 0.0, x + 0.75, y + 0.75, 0.22, 1)
     mb.box(x - 0.55, y - 0.55, 0.22, x + 0.55, y + 0.55, 0.42, 0)
     mb.box(x - 0.42, y - 0.42, 0.42, x + 0.42, y + 0.42, 1.25, 0)
@@ -631,8 +754,10 @@ def sculptures(C, M):
     mb.cyl(c - nrm * 0.06, c + nrm * 0.06, 0.62, 0, seg=32)
     mb.box(x - 0.18, y - 0.25, 1.4, x + 0.18, y + 0.25, 1.75, 0)
     mb.cyl(c - nrm * 0.45, c + nrm * 0.55, 0.012, 3, seg=6)
-    # 嘉量: bronze measure on a granite block
-    x, y, _ = S['jialiang']
+
+
+def _jialiang(mb, x, y):
+    """嘉量: bronze measure on a granite block."""
     mb.box(x - 0.7, y - 0.7, 0.0, x + 0.7, y + 0.7, 0.2, 1)
     mb.box(x - 0.55, y - 0.55, 0.2, x + 0.55, y + 0.55, 1.1, 1)
     mb.cyl((x, y, 1.1), (x, y, 1.22), 0.5, 2, seg=24)
@@ -641,6 +766,19 @@ def sculptures(C, M):
     for sx in (-1, 1):
         mb.cyl((x + sx * 0.62, y, 1.4), (x + sx * 0.62, y, 1.66), 0.14, 2, seg=12)
         mb.bar((x + sx * 0.44, y, 1.45), (x + sx * 0.5, y, 1.45), 0.08, 0.08, 2)
+
+
+def sculptures(C, M):
+    """日晷 and 嘉量 south of the teaching building, 孔子 by the 未名湖 (校园赋 notes, 附中十六景 photos).
+    GUESSES: sizes, the 嘉量's form (no photo: a bronze vessel with two small cups on a granite block),
+    the Confucius figure (a simplified robed figure in the sculptor's rough style)."""
+    S = D['sculptures']
+    mb = MB('sculptures', [M['marble'], M['granite_d'], M['bronze'], M['gnomon']], C)
+    # (owner 2026-12-16: the sundial and the 嘉量 are not there any more; plaza.json leaves them out)
+    if 'sundial' in S:
+        _sundial(mb, *S['sundial'][:2])
+    if 'jialiang' in S:
+        _jialiang(mb, *S['jialiang'][:2])
     # Confucius: granite block, standing robed bronze figure
     x, y, yaw = S['confucius']
     fwd = Vector((math.cos(yaw), math.sin(yaw), 0.0))
@@ -665,6 +803,7 @@ def build(M0, C):
     boiler_lane(C, M)
     garden_wall(C, M)
     pond(C, M)
+    footbridge(C, M)
     pavilion(C, M)
     hedges(C, M)
     benches(C, M)

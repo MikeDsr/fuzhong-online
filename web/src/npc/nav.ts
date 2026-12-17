@@ -156,6 +156,15 @@ export class Nav {
 
   /** A* from a to b; null if there is no way. Points are cell centres, pulled straight afterwards. */
   findPath(ax: number, ay: number, bx: number, by: number): Path | null {
+    const it = this.pathSteps(ax, ay, bx, by);
+    for (;;) { const r = it.next(); if (r.done) return r.value; }
+  }
+
+  /**
+   * The same search in slices: it pauses every few thousand steps, so the caller can spread one long
+   * path over several frames (one search at a time: they share the scratch arrays).
+   */
+  *pathSteps(ax: number, ay: number, bx: number, by: number): Generator<void, Path | null> {
     const sa = this.snap(ax, ay, 6, 0), sb = this.snap(bx, by, 6, 0);
     if (!sa || !sb) return null;
     const start = this.cellOf(sa[0], sa[1]), goal = this.cellOf(sb[0], sb[1]);
@@ -199,6 +208,7 @@ export class Nav {
       closed[k] = gen;
       if (k === goal) { found = true; break; }
       if (++iter > 400000) break;
+      if (iter % 1500 === 0) yield;
       const i = k % nx;
       for (let n = 0; n < 8; n++) {
         let m: number, base: number;
@@ -234,9 +244,13 @@ export class Nav {
     raw[raw.length - 1] = [sb[0], sb[1]];
     const out: number[][] = [raw[0]];
     let i = 0;
+    let checks = 0;
     while (i < raw.length - 1) {
       let j = Math.min(raw.length - 1, i + 1);
-      while (j + 1 < raw.length && this.los(raw[i][0], raw[i][1], raw[j + 1][0], raw[j + 1][1], 1)) j++;
+      while (j + 1 < raw.length && this.los(raw[i][0], raw[i][1], raw[j + 1][0], raw[j + 1][1], 1)) {
+        j++;
+        if (++checks % 150 === 0) yield;
+      }
       out.push(raw[j]);
       i = j;
     }

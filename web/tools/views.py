@@ -2,6 +2,7 @@
 
     python3 tools/views.py OUT_DIR [view ...]          (all views when none are named)
     python3 tools/views.py --diff DIR_A DIR_B           (compare two runs: changed pixels per view)
+    VIEWS_Q='&q=low' python3 tools/views.py OUT_DIR     (a quality tier: high / mid / low, src/tier.ts)
 
 Runs the Vite dev server of this folder on port 5199 and a headless Chrome (software WebGL, so it works
 without a GPU). Grass wind is frozen so two runs of the same scene give the same pictures.
@@ -29,7 +30,8 @@ def shoot(out, names):
             pg = b.new_page(viewport={'width': 1280, 'height': 720})
             pg.on('console', lambda m: m.type == 'error' and print('console:', m.text[:200]))
             t0 = time.time()
-            pg.goto('http://localhost:5199/?npc=0', timeout=120000)   # no NPCs: the same picture every run
+            # no NPCs: the same picture every run; VIEWS_Q adds to the address, e.g. VIEWS_Q='&q=low' (quality tier)
+            pg.goto('http://localhost:5199/?npc=0' + os.environ.get('VIEWS_Q', ''), timeout=120000)
             pg.wait_for_function('() => !document.getElementById("start").classList.contains("hidden")',
                                  timeout=900000)
             print(f'loaded in {time.time() - t0:.0f} s')

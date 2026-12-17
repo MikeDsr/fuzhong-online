@@ -38,7 +38,7 @@ HDR_SCALE = 8.0                                   # radiance range stored in [0,
 DROP_PREFIX = ('cedar_', 'bush_')                 # old placeholder trees (gate scene); campus trees are
                                                   # collection instances: they shade the bake, and the
                                                   # web draws them from assets/trees (instanced)
-LIVE_MATS = {'clear_glass', 'cable', 'glass_dark', 'water_bottle',
+LIVE_MATS = {'clear_glass', 'cable', 'glass_dark', 'glass_navy', 'water_bottle',
              'dome_metal', 'gold_leaf', 'school_badge'}   # shiny/metal or image-textured: lit live
 DENSE_KEYS = ('_tiles', '_wadang', '_hips', '_ridge', '_rafters', 'lattice', 'door_', 'ped_gate',
               'retract_gate', 'stone_balls', 'cone_', 'furniture', 'details', 'house_number',

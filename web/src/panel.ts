@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { buildAvatar, disposeAvatar, type Avatar } from './avatar';
 import { HAIRS, HAIR_COLORS, saveProfile, type Gender, type Profile } from './profile';
+import { EVENTS, SPORTS_MAX, fmt, sportsScore, totalScore, type Board, type Growth, type MeetRecord } from './growth';
+import { boardCsv, boardPicture, download, safeName, savePng, today, transcript } from './report';
+import { TIER_NAME, type Tier } from './tier';
 
 /**
  * The menu (Tab, Esc, or ≡ on phones): 游戏 (continue + settings), 角色 (looks + name, with a turning
- * preview), 游戏介绍, 关于作者. It only edits the profile and calls back; main.ts applies the changes.
+ * preview), 成长 (scores, 运动会 sign-up, recent meets), 佳贤榜 (top ten), 游戏介绍, 关于作者.
+ * It only edits the profile and calls back; main.ts applies the changes and runs the meet.
  */
 export interface PanelHooks {
   onResume: () => void;                 // 继续游戏
@@ -12,6 +16,9 @@ export interface PanelHooks {
   onSettings: (p: Profile) => void;     // sensitivity, fps shown
   onView: (firstPerson: boolean) => void;
   isFirstPerson: () => boolean;
+  quality: () => { tier: Tier; auto: boolean; detected: Tier; autoTier: Tier; capped: boolean; gpu: string };   // the running tier
+  onMeet: () => void;                   // 报名参加运动会
+  meetBlocked: () => string;            // why a meet cannot start now ('' = it can)
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -21,7 +28,11 @@ export class Panel {
   private tab = 'game';
   private preview: Preview | null = null;
 
-  constructor(private profile: Profile, private hooks: PanelHooks) {
+  private result: { r: MeetRecord; best: boolean } | null = null;
+  private sheet: HTMLCanvasElement | null = null;
+  private get name() { return this.profile.name.trim() || '无名同学'; }
+
+  constructor(private profile: Profile, private hooks: PanelHooks, private growth: Growth, private board: Board) {
     const root = $('panel');
     root.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
       b.addEventListener('click', () => this.show(b.dataset.tab!)));
@@ -46,6 +57,13 @@ export class Panel {
       this.save();
       hooks.onSettings(profile);
     });
+    this.seg('set-quality', (v) => {
+      profile.quality = v as Profile['quality'];
+      if (v === 'auto') profile.autoCap = null;          // 自动 chosen again: detect afresh next start
+      this.save();
+      this.qualityInfo();
+    });
+    $('quality-info').addEventListener('click', (e) => { if ((e.target as HTMLElement).tagName === 'BUTTON') location.reload(); });
 
     // ---- 角色
     this.seg('role-gender', (v) => {
@@ -75,8 +93,28 @@ export class Panel {
       profile.name = name.value.slice(0, 12);
       this.save();
     });
+
+    // ---- 成长
+    $('meet-start').addEventListener('click', () => { if (!this.hooks.meetBlocked()) this.hooks.onMeet(); });
+    $('sheet-open').addEventListener('click', () => void this.openSheet());
+    $('sheet-close').addEventListener('click', () => $('sheet').classList.add('hidden'));
+    $('sheet').addEventListener('pointerdown', (e) => { if (e.target === $('sheet')) $('sheet').classList.add('hidden'); });
+    $('sheet-save').addEventListener('click', () => { if (this.sheet) savePng(this.sheet, `附中Online-成绩单-${safeName(this.name)}-${today()}.png`); });
+    // ---- 佳贤榜
+    $('board-png').addEventListener('click', async () => {
+      savePng(boardPicture(await this.board.top(10), this.growth.pid, this.board.online), `附中Online-佳贤榜-${today()}.png`);
+    });
+    $('board-csv').addEventListener('click', async () => download(boardCsv(await this.board.top(10)), `附中Online-佳贤榜-${today()}.csv`));
     this.refresh();
   }
+
+  /** Show the meet just finished at the top of the 成长 page (the next open goes there). */
+  meetResult(r: MeetRecord, best: boolean) {
+    this.result = { r, best };
+    this.tab = 'growth';
+  }
+
+  clearResult() { this.result = null; }
 
   open(tab?: string) {
     this.isOpen = true;
@@ -88,6 +126,7 @@ export class Panel {
   close() {
     this.isOpen = false;
     $('panel').classList.add('hidden');
+    $('sheet').classList.add('hidden');
     (document.activeElement as HTMLElement | null)?.blur?.();
     this.preview?.stop();
   }
@@ -104,16 +143,96 @@ export class Panel {
     } else {
       this.preview?.stop();
     }
+    if (tab === 'growth') this.renderGrowth();
+    if (tab === 'board') void this.renderBoard();
+  }
+
+  private renderGrowth() {
+    const g = this.growth;
+    $('g-total').textContent = fmt(totalScore(g));
+    $('g-culture').textContent = fmt(g.culture);
+    $('g-sports').textContent = fmt(sportsScore(g));
+    $('g-sports-l').textContent = `体育分 / ${SPORTS_MAX}`;
+    const why = this.hooks.meetBlocked();
+    ($('meet-start') as HTMLButtonElement).disabled = !!why;
+    $('meet-why').textContent = why;
+    $('meet-why').classList.toggle('hidden', !why);
+    const res = $('meet-result');
+    res.classList.toggle('hidden', !this.result);
+    if (this.result) {
+      const { r, best } = this.result;
+      res.innerHTML = `<div class="big">本届运动会 <b>${fmt(r.total)}</b> / ${SPORTS_MAX} 分${best ? '<span class="new">新的最好成绩</span>' : ''}</div>`
+        + `<div class="chips">${this.chips(r)}</div>`;
+    }
+    const hist = $('meet-hist');
+    hist.textContent = '';
+    if (!g.meets.length) hist.innerHTML = '<li class="empty">还没有参加过运动会</li>';
+    for (const r of g.meets.slice(0, 8)) {
+      const li = document.createElement('li');
+      if (g.best && r.at === g.best.at) li.classList.add('best');
+      li.innerHTML = `<span class="s">${fmt(r.total)}</span><span class="chips">${this.chips(r)}</span><span class="t">${when(r.at)}</span>`;
+      hist.appendChild(li);
+    }
+  }
+
+  /** One chip per event: name, points, the match score. */
+  private chips(r: MeetRecord) {
+    return EVENTS.map((e) => `<span class="chip">${e.name} ${fmt(r.pts[e.key])}<em>${r.scores[e.key][0]}:${r.scores[e.key][1]}</em></span>`).join('');
+  }
+
+  /** 我的成绩单: drawn as a picture, shown over the menu, saved as PNG. */
+  private async openSheet() {
+    const top = await this.board.top(10);
+    const i = top.findIndex((e) => e.pid === this.growth.pid);
+    this.sheet = transcript(this.growth, this.name, i >= 0 ? i + 1 : null);
+    ($('sheet-img') as HTMLImageElement).src = this.sheet.toDataURL('image/png');
+    ($('sheet-img') as HTMLImageElement).alt = `${this.name} 的成绩单`;
+    $('sheet').classList.remove('hidden');
+  }
+
+  private async renderBoard() {
+    const list = $('board-list');
+    const top = await this.board.top(10);
+    list.textContent = '';
+    if (!top.length) list.innerHTML = '<li class="empty">还没有成绩。去「成长」页报名参加运动会吧</li>';
+    top.forEach((e, i) => {
+      const li = document.createElement('li');
+      if (e.pid === this.growth.pid) li.classList.add('me');
+      const n = document.createElement('span');
+      n.className = 'n';
+      n.textContent = e.name;                     // a player's own text: never as HTML
+      li.innerHTML = `<span class="r${i < 3 ? ` m${i + 1}` : ''}">${i + 1}</span>`;
+      li.appendChild(n);
+      li.insertAdjacentHTML('beforeend', `<span class="p">文化 ${fmt(e.culture)} · 体育 ${fmt(e.sports)}</span><span class="s">${fmt(e.total)}</span>`);
+      list.appendChild(li);
+    });
   }
 
   /** Mark the selected buttons to match the profile. */
   private refresh() {
     const p = this.profile;
+    if (this.tab === 'growth' && this.isOpen) this.renderGrowth();
     this.mark('set-view', this.hooks.isFirstPerson() ? '1' : '3');
     this.mark('set-fps', p.showFps ? '1' : '0');
+    this.mark('set-quality', p.quality);
+    this.qualityInfo();
     this.mark('role-gender', p.look.gender);
     this.mark('role-hair', p.look.hair);
     this.mark('role-color', p.look.hairColor);
+  }
+
+  /** 画质: what runs now, what the chip was taken for, and a reload button when the choice differs. */
+  private qualityInfo() {
+    const q = this.hooks.quality();
+    const kind: Record<Tier, string> = { high: '独显电脑', mid: '核显电脑', low: '手机或低配设备' };
+    const chip = q.gpu.replace(/^ANGLE \((?:[^,]*), /, '').replace(/ (Direct3D|vs_|\(0x|OpenGL|Metal).*$/, '').replace(/,.*$/, '').trim();
+    const auto = this.profile.autoCap ? q.autoTier : q.detected;     // (自动 just chosen again: no cap)
+    const want: Tier = this.profile.quality === 'auto' ? auto : this.profile.quality;
+    let t = `正在使用 <b>${TIER_NAME[q.tier]}</b>${q.auto ? '（自动）' : ''} · 本机识别为${kind[q.detected]}`;
+    if (chip) t += `（${escapeHtml(chip)}）`;
+    if (this.profile.autoCap && q.autoTier !== q.detected) t += `<br>之前运行较卡，自动画质已调为 ${TIER_NAME[q.autoTier]}`;
+    if (want !== q.tier) t += `<br>已改为 ${TIER_NAME[want]}，重新加载后生效<button>重新加载</button>`;
+    $('quality-info').innerHTML = t;
   }
 
   private fillHair() {
@@ -155,6 +274,13 @@ export class Panel {
     saveProfile(this.profile);
   }
 }
+
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+const when = (t: number) => {
+  const d = new Date(t), p = (v: number) => String(v).padStart(2, '0');
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 /** The turning figure on the 角色 page: its own small renderer, drawn only while that page is open. */
 class Preview {

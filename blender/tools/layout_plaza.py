@@ -218,8 +218,9 @@ for g in getattr(edge, 'geoms', [edge]):
             _add('shrub', q.x, q.y, TR.uniform(0.8, 1.2))
         d0 += TR.uniform(1.8, 3.0)
 # owner (2026-12-06): no trees south of the teaching building (the old cedar row and grove are gone);
-# that strip is open, with the sundial and the 嘉量 on the building axis (see SCULPTURES). The random
-# draws of the old row/grove are still made so every later placement stays where it was.
+# that strip is open (the sundial and the 嘉量 are gone too, owner 2026-12-16; the rear entrance's round
+# shrubs and hedges: REAR_* below). The random draws of the old row/grove are still made so
+# every later placement stays where it was.
 xr = 14.0
 while xr < 84.0:
     TR.random(); TR.uniform(-1, 1); TR.uniform(-1.5, 1.5); TR.uniform(0.9, 1.15)
@@ -330,8 +331,8 @@ ROCK = (33.2, 186.2)                               # taihu rock in the water (ph
 # sculptures (校园赋 notes: 嘉量 and 日晷 right south of the teaching building; 附中十六景 photos: white stone
 # sundial on a carved pedestal, magnolias next to it; bronze 孔子 (吴为山) on a granite block near the
 # 未名湖 = the lotus pond, under pear trees). GUESSES: exact spots, the 嘉量's look (no photo).
-SCULPTURES = {'sundial': [CX + 6.5, 121.0, 0.0], 'jialiang': [CX - 6.5, 121.0, 0.0],
-              'confucius': [79.5, 180.0, math.radians(-150)]}
+# owner (2026-12-16): no sundial and no 嘉量 behind the teaching building
+SCULPTURES = {'confucius': [79.5, 180.0, math.radians(-150)]}
 # lotus pads over most of the pond (十六景 荷花塘, 校园景色 photos)
 LOTUS = []
 _LR = random.Random(11)
@@ -420,11 +421,13 @@ while _s0[0] + _fo[0] * _t > fence_x(_s0[1] + _fo[1] * _t) - 0.6:
 GYM_BRIDGE = {'s0': [round(_s0[0], 3), round(_s0[1], 3)], 'u': [round(_fo[0], 4), round(_fo[1], 4)],
               'v': [round(_fu[0], 4), round(_fu[1], 4)], 'len': round(_t, 2), 'w': 2.6, 'z': 2.8,
               'field_steps': 16, 'road_steps': 30, 'run': 0.3, 'face': [_f0, _f1]}
-# cedars in front of the gym's colonnade (photo), between the columns (s 6..32 along the face)
+# cedars in front of the gym's colonnade (photo), between the columns (s 6..32 along the face). Owner
+# 2026-12-16: a 2nd-floor terrace runs round the gym (4.3 m wide on this side): the cedars are smaller and a
+# little further out so their crowns clear its edge and the road stair beside it (south.STAIR_*)
 gym_pits = []
-for _s in (9.2, 22.2, 28.8):
-    _x, _y = _f0[0] + _fu[0] * _s + _fo[0] * 4.9, _f0[1] + _fu[1] * _s + _fo[1] * 4.9
-    trees.append([TR.choice(VARS['cedar']), round(_x, 2), round(_y, 2), round(TR.uniform(0, 6.283), 3), 0.7])
+for _s in (9.2, 23.4, 28.8):                     # (23.4, was 22.2: clear of the road stair's foot)
+    _x, _y = _f0[0] + _fu[0] * _s + _fo[0] * 5.1, _f0[1] + _fu[1] * _s + _fo[1] * 5.1
+    trees.append([TR.choice(VARS['cedar']), round(_x, 2), round(_y, 2), round(TR.uniform(0, 6.283), 3), 0.5])
     gym_pits.append(Point(_x, _y).buffer(1.1, 8))
 lawn += gym_pits
 _by = _s0[1] + _fo[1] * (_t - 0.6)
@@ -662,12 +665,71 @@ for _cy in (59.0, 64.5, 70.0, 75.5, 81.0):
     trees.append([_CR.choice(VARS['cedar']), round(-107.0 + _CR.uniform(-0.4, 0.4), 2), round(_cy + _CR.uniform(-0.5, 0.5), 2),
                   round(_CR.uniform(0, 2 * math.pi), 3), round(_CR.uniform(0.9, 1.08), 3)])
 
+# rear entrance of the teaching building (owner photos 2026-12-16): the fan of steps is teach_old.rear_bay;
+# two pairs of clipped round shrubs on the steps either side of the middle flight; low hedge beds against
+# the wing walls at the ends of the steps. The yard behind the building is the same concrete as the road
+# next to it (owner 2026-12-16: no coloured paving there, no second shade of grey: one natural surface),
+# so it joins the road polygon.
+_free = box(7.0, 92.0, 90.5, 129.6).difference(building).difference(roads)
+REAR_YARD = max(getattr(_free, 'geoms', [_free]), key=lambda g: g.area)
+REAR_HEDGE = [box(CX + 9.4, 112.0, CX + 14.4, 115.0), box(CX - 14.4, 112.0, CX - 9.4, 115.0)]   # GUESS sizes
+# round shrubs: x, y, radius, height (topdown: ~2.9 and ~2.4 m across)
+REAR_BALLS = [[round(CX + sg * dx, 2), y, r, h] for sg in (1, -1)
+              for dx, y, r, h in ((7.9, 121.5, 1.45, 2.0), (6.0, 119.0, 1.2, 1.7))]
+
+# a narrow arm of the pond with a small white stone arch bridge carrying the pond walk over it (B站 video
+# 附中·浮光掠影 2017, 0:44-0:57; owner 2026-12-16: add it). The video does not show where it is: GUESS the
+# north side of the east lobe, where no path or tree is in the way. Applied only to the output (water, rim,
+# walk, lawn, hedges), so every random placement above stays where it was.
+POND_ARM = box(62.1, 173.8, 64.9, 181.5)
+POND_D = POND.union(POND_ARM)
+_arm_cut = POND_ARM.buffer(0.45, join_style=2)
+
+
+def _cut_arm(ps, keep=0.5):
+    """Polygons minus the arm (with its rim); the ones it does not touch are passed on untouched."""
+    out = []
+    for p in ps:
+        if not p.intersects(_arm_cut):
+            out.append(p)
+            continue
+        d = p.difference(_arm_cut)
+        out += [q for q in getattr(d, 'geoms', [d]) if q.area > keep]
+    return out
+_lawn_d = _cut_arm(lawn)
+POND_BRIDGE = {'x': [60.3, 66.7], 'y': 178.4, 'w': 2.0, 'rise': 0.6, 'banks': [61.65, 65.35]}
+
+# owner 2026-12-16 (screenshot): the bare concrete between the library and the teaching building's west
+# wing, west of 和平门路, gets some green: a lawn with rounded corners (walks kept along the lane, the two
+# buildings and the boundary wall), a few trees and shrubs. GUESS: all of it (no photo of this spot).
+LIB_GREEN = box(104.5, 72.0, 200.0, 83.0).intersection(CAMPUS.buffer(-1.5)) \
+    .buffer(-1.2, join_style=1).buffer(1.2, join_style=1)
+_lawn_d.append(LIB_GREEN)
+
+# owner 2026-12-17: trees south of the teaching building, as in the references (refs/teach_old/topdown_full.jpg,
+# the owner's drone still, the B站 video 2:42-2:46): a planted bed either side of the rear steps, between the
+# building and the road, its inner edge curving round the steps (the circle that held the coloured paving),
+# broadleaf trees and a couple of cedars (west bed) where the topdown shows crowns. GUESS: the exact outlines,
+# the species (from the crowns' look) and sizes.
+_rc = (CX, 112.2 - 1.66)
+REAR_BEDS = [b.intersection(REAR_YARD).difference(Point(_rc).buffer(18.2, 128)).buffer(-0.8, join_style=1)
+             .buffer(0.8, join_style=1) for b in (box(59.0, 113.3, 84.0, 128.6), box(13.5, 113.3, 39.2, 128.6))]
+_lawn_d += REAR_BEDS
+trees += [['broad_0', 79.5, 119.3, 0.7, 1.05], ['broad_2', 79.5, 125.5, 2.9, 1.0], ['cedar_0', 71.9, 120.3, 1.4, 0.8],
+          ['cedar_1', 68.1, 123.6, 4.4, 0.75], ['broad_1', 76.1, 126.9, 5.5, 0.95], ['ginkgo_0', 62.6, 124.8, 3.3, 0.85],
+          ['broad_1', 28.7, 118.4, 2.0, 1.05], ['broad_0', 22.6, 126.4, 5.0, 1.0], ['broad_2', 31.1, 125.0, 0.2, 0.95],
+          ['shrub_1', 15.9, 122.7, 1.2, 1.0]]
+trees += [['broad_1', 108.5, 77.2, 1.1, 0.95], ['broad_0', 114.0, 74.6, 4.0, 1.0], ['ginkgo_0', 114.5, 80.6, 2.3, 0.9],
+          ['broad_2', 120.0, 77.0, 5.2, 0.95], ['ginkgo_0', 124.0, 74.3, 0.4, 0.85],
+          ['shrub_0', 106.6, 73.8, 3.1, 0.9], ['shrub_1', 110.8, 81.3, 1.7, 0.9], ['shrub_0', 117.6, 73.8, 5.9, 0.85],
+          ['shrub_1', 119.0, 80.6, 2.6, 0.9]]
+
 data = {
-    'roads': polys(roads),
+    'roads': polys(roads.union(REAR_YARD.difference(unary_union(REAR_BEDS)))),
     'wucai': polys(wucai),
-    'walk': polys(walk),
-    'lawn': [poly_json(q) for p in lawn for q in getattr(p.buffer(-KERB), 'geoms', [p.buffer(-KERB)])],
-    'kerb': [poly_json(q) for p in lawn for q in getattr(p.difference(p.buffer(-KERB)), 'geoms',
+    'walk': [poly_json(q) for q in _cut_arm(polys_list(walk), 0.01)],
+    'lawn': [poly_json(q) for p in _lawn_d for q in getattr(p.buffer(-KERB), 'geoms', [p.buffer(-KERB)])],
+    'kerb': [poly_json(q) for p in _lawn_d for q in getattr(p.difference(p.buffer(-KERB)), 'geoms',
                                                          [p.difference(p.buffer(-KERB))])],
     'pool': POOL,
     'sculpture': SCULPTURE,
@@ -675,12 +737,14 @@ data = {
     'lamps': lamps,
     'boards': boards,
     'manholes': manholes,
-    'yellow_line': [[-158.0, 22.0], [-8.0, 22.0]],       # owner: a centre line on 五城路, not across the forecourt
+    'yellow_line': None,                                  # owner: no yellow centre line on 五城路 (removed, v1.3)
     'bollards': [[-6.4, 6.0 + 0.6 * i] for i in range(6)],  # steel bollards by the guard house (photo)
     'gate_boards': [[8.2, 2.0 + 1.05 * i] for i in range(7)],  # display boards left of the gate (photo)
     'trees': trees,
     'garden': poly_json(GARDEN),
-    'pond': polys(POND), 'pond_rim': polys(RIM), 'hedges': [poly_json(h) for h in HEDGE],
+    'pond': polys(POND_D), 'pond_rim': polys(POND_D.buffer(0.45, 64).difference(POND_D)),
+    'hedges': [poly_json(q) for q in _cut_arm(HEDGE, 0.3)],
+    'pond_bridge': POND_BRIDGE,
     'kaishui': poly_json(KAISHUI), 'boiler_row': [poly_json(b) for b in BOILER_ROW], 'garden_wall': {'y': WALL_Y, 'x': WALL_X, 'moon': MOON},
     'boiler_lane': {'lane': LANE, 'north_wall_y': N_WALL_Y, 'north_moons': N_MOONS, 'taps': TAPS,
                     'bamboo_bed': poly_json(BAMBOO_BED), 'bench': LANE_BENCH, 'bins': LANE_BINS},
@@ -690,6 +754,7 @@ data = {
     'platform': polys(platform), 'plat_step': polys(plat_step),
     'nanmen': NANMEN, 'name_stone': NAME_STONE,
     'south_hedge': [poly_json(h) for h in SOUTH_HEDGE], 'gym_bridge': GYM_BRIDGE,
+    'rear_hedge': [poly_json(h) for h in REAR_HEDGE], 'rear_balls': REAR_BALLS,
     'terrain': {'zones': [{'name': n, 'plane': pl, **poly_json(p)} for n, p, pl in TERRAIN], 'cliffs': CLIFFS,
                 'soft': SOFT, 'soft_w': SOFT_W,
                 # every zone + the rest of the world (upper level) as clean polygons, for the ground under it all

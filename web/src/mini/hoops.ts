@@ -6,7 +6,7 @@ import type { Player } from '../player';
 import { BALL_R, HOOP } from '../npc/games';
 import type { Crowd } from '../npc/crowd';
 import { BallSim, RIM, idealSpeed } from './ballsim';
-import { applyPose, followCamera, Hud, separate, wrap } from './common';
+import { applyPose, blob, followCamera, Hud, type MeetHooks, separate, wrap } from './common';
 
 /**
  * Basketball one-on-one (owner): walk up to the two playing on the court by the canteen and press E.
@@ -50,6 +50,7 @@ export class Hoops {
   private dribble = 0;
   private back: THREE.Vector3;
   private aimErr = 0;
+  private shadows = [blob(0.95), blob(0.95), blob(0.4, 0.4)];     // you, him, the ball
   private hist: { t: number; x: number; z: number }[] = [];
   private hisVel = new THREE.Vector3();
   private gap = 1.35;
@@ -58,7 +59,7 @@ export class Hoops {
   private reach = 0;
 
   constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private player: Player,
-    private crowd: Crowd) {
+    private crowd: Crowd, private meetHooks?: MeetHooks) {
     this.back = player.pos.clone();
     crowd.paused.ball = true;
     this.ball = crowd.ball;
@@ -70,11 +71,19 @@ export class Hoops {
     this.me = body(player.avatar);
     this.him = body(a);
     player.avatar.group.visible = true;
-    this.hud.onAgain = () => this.restart();
+    scene.add(...this.shadows);
+    this.hud.onAgain = () => this.again();
     this.hud.onLeave = () => this.leave();
     this.hud.show(true);
     this.hud.fireLabel('投篮');
+    if (this.meetHooks) this.hud.meet(this.meetHooks);
     this.restart();
+  }
+
+  /** E / the button on the end card: in a meet the next event, otherwise another game. */
+  private again() {
+    if (this.meetHooks) this.meetHooks.onDone([this.score[0], this.score[1]]);
+    else this.restart();
   }
 
   private restart() {
@@ -114,9 +123,9 @@ export class Hoops {
   update(dt: number, f: Frame) {
     this.hud.tick();
     this.t += dt;
-    if (f.quit) { this.leave(); return; }
+    if (f.quit && (!this.meetHooks || this.hud.confirmQuit())) { this.leave(); return; }
     if (this.phase === 'end') {
-      if (f.use) { this.restart(); return; }
+      if (f.use) { this.again(); return; }
       this.pose(dt, false); this.cameraFollow(dt); return;
     }
     // look (the player's own sensitivity)
@@ -339,7 +348,7 @@ export class Hoops {
       this.phase = 'end';
       const [a, b] = this.score;
       const verdict = a > b ? '你赢了！' : a < b ? '他赢了，再来！' : '平局';
-      this.hud.end(`${verdict}<br><span style="font-size:30px">${a} : ${b}</span>`);
+      this.hud.end(`${verdict}<br><span style="font-size:30px">${a} : ${b}</span>${this.meetHooks ? this.meetHooks.note([a, b]) : ''}`);
       this.hud.aim(false);
       return;
     }
@@ -398,6 +407,15 @@ export class Hoops {
       }
     }
     this.ball.rotation.x += dt * 4;
+    // shadows on the court: smaller and fainter the higher (players in a jump, the ball in the air)
+    const put = (m: THREE.Mesh, x: number, z: number, h: number) => {
+      m.position.set(x, GROUND + 0.012, z);
+      m.scale.setScalar(Math.max(0.5, 1 - h * 0.25));
+      (m.material as THREE.MeshBasicMaterial).opacity = Math.max(0.35, 1 - h * 0.15);
+    };
+    put(this.shadows[0], this.me.pos.x, this.me.pos.z, this.me.jump);
+    put(this.shadows[1], this.him.pos.x, this.him.pos.z, this.him.jump);
+    put(this.shadows[2], this.ball.position.x, this.ball.position.z, this.ball.position.y - GROUND);
   }
 
   private cameraFollow(dt: number) {
@@ -411,7 +429,7 @@ export class Hoops {
     this.done = true;
     this.hud.show(false);
     this.crowd.paused.ball = false;
-    this.scene.remove(this.him.a.group);
+    this.scene.remove(this.him.a.group, ...this.shadows);
     disposeAvatar(this.him.a);
     // back to the court side, where you came from
     this.player.pos.copy(this.back);

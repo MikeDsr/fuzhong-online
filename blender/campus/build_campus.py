@@ -422,12 +422,19 @@ def plant_trees(C):
     # clipped hedges (owner: no more green boxes): one leaf-card mesh per hedge, drawn like a tree variant
     sh = plaza.D.get('south_hedge', [])
     hedge_list = [(h['ext'][0], 0.8, 'leaf_box') for h in plaza.D['hedges']] + \
-                 [(h['ext'][0], 0.55 if i == 0 else 0.85, 'leaf_boxy' if i == 0 else 'leaf_box') for i, h in enumerate(sh)]
+                 [(h['ext'][0], 0.55 if i == 0 else 0.85, 'leaf_boxy' if i == 0 else 'leaf_box') for i, h in enumerate(sh)] + \
+                 [(h['ext'][0], 1.3, 'leaf_box') for h in plaza.D.get('rear_hedge', [])]   # on the rear steps
     for i, (ring, H, leaf) in enumerate(hedge_list):
         coll = bpy.data.collections.new(f'tree_hedge_{i}')
         _, (cx, cy) = trees.hedge(f'tree_hedge_{i}', ring, H, 100 + i, coll, leaf, zfun=terrain.height)
         variants[f'hedge_{i}'] = coll
         pl.append((f'hedge_{i}', cx, cy, 0.0, 1.0))
+    # clipped round shrubs on the teaching building's rear steps (owner photos 2026-12-16)
+    for i, (x, y, R, H) in enumerate(plaza.D.get('rear_balls', [])):
+        coll = bpy.data.collections.new(f'tree_hedge_ball_{i}')
+        trees.topiary(f'tree_hedge_ball_{i}', R, H, 300 + i, coll)
+        variants[f'hedge_ball_{i}'] = coll
+        pl.append((f'hedge_ball_{i}', x, y, 0.0, 1.0))
     trees.place(variants, pl, C)
     web = os.path.join(ROOT, 'web', 'public', 'assets')
     trees.export_variants(variants, os.path.join(web, 'trees'))
@@ -526,6 +533,9 @@ def main():
         't_track': (camera('cam_t_track', (-60, 86, 1.7), (14, 100, 12), 46), (1620, 690)),
         't_close': (camera('cam_t_close', (40.5, 72, 1.7), (49.12, 90, 5.5), 24), (1600, 1000)),
         't_rear': (camera('cam_t_rear', (-48, 150, 1.7), (22, 104, 15), 40), (960, 1280)),
+        # the rear (south) side: owner's drone still and the view up the rear steps (photos in chat, 2026-12-16)
+        't_south': (camera('cam_t_south', (49.0, 162.0, 21.0), (49.12, 112.0, 10.0), 22), (1641, 829)),
+        't_steps_s': (camera('cam_t_steps_s', (41.0, 129.0, 4.8), (51.0, 112.5, 4.5), 22), (1642, 928)),
         # 五彩广场 + gate forecourt, matching refs/plaza/*, refs/gate_inside/*
         'p_north': (camera('cam_p_north', (46.5, 9.0, 24.0), (49.5, 75, 6.0), 17), (1704, 1280)),
         'p_gate': (camera('cam_p_gate', (1.6, 12.5, 0.35), (0.0, 0.0, 4.2), 19), (1536, 1152)),
@@ -554,6 +564,12 @@ def main():
         'x_stone': (camera('cam_x_stone', (-34.5, 252.0, -0.9), (-33.0, 241.0, -1.4), 26), (1000, 750)),
         'x_air': (camera('cam_x_air', (-80.0, 300.0, 70.0), (10.0, 190.0, 0.0), 30), (1600, 1000)),
     }
+    # faces in the same plane flicker in the web (z-fighting; Blender renders them fine): pull the smaller
+    # of each overlapping pair out by 3 mm (owner 2026-12-17: walls, the library portal, the gate flickered)
+    sys.path.insert(0, os.path.join(ROOT, 'blender', 'tools'))
+    import zfight
+    zfight.separate([ob for ob in bpy.context.scene.objects
+                     if ob.type == 'MESH' and not ob.name.startswith('tree_')])
     print(f'[campus] built in {time.time() - t0:.1f}s')
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'campus.blend'))
     sc = bpy.context.scene

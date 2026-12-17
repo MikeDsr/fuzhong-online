@@ -4,7 +4,7 @@ import { gait, newJoints, strideRate, type Joints } from '../gait';
 import { Brain, makePeople, type Person, type State } from './brain';
 import { parts, npcMaterial, type PartSet } from './body';
 import { hash, nowT } from './clock';
-import { BALL_R, HOOP, basketball, badminton, makeBall, makeRacket, makeShuttle, type Play } from './games';
+import { BALL_R, HOOP, PONG, basketball, badminton, makeBall, makePaddle, makePongBall, makeRacket, makeShuttle, pingpong, type Play } from './games';
 import { BLOCKED_LINE, GUARD_LINES, STUDENT_LINES, TEACHER_LINES } from './lines';
 import type { Nav } from './nav';
 
@@ -84,11 +84,13 @@ export class Crowd {
   readonly ball = makeBall();
   readonly shuttle = makeShuttle();
   private rackets = [makeRacket(0xc23b3b), makeRacket(0x2f5fa8)];
+  readonly pongBall = makePongBall();
+  private paddles = [makePaddle(), makePaddle()];
   private ballPos = new THREE.Vector3();
   private dribbleU = 0;
   private ballHolder = 0;
   /** A minigame takes these figures over (hidden here; the game draws its own players). */
-  paused = { ball: false, shuttle: false };
+  paused = { ball: false, shuttle: false, pong: false };
   // scratch
   private root = new THREE.Matrix4(); private m = new THREE.Matrix4(); private t = new THREE.Matrix4();
   private t2 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler();
@@ -110,7 +112,7 @@ export class Crowd {
         top: new THREE.Color(p.top), legs: new THREE.Color(p.legs),
         yaw: 0, phase: hash(p.id, 3) * 6.28, idle: hash(p.id, 4) * 10, headYaw: 0, nod: 0, j: newJoints(),
         ox: 0, oz: 0, seen: false, said: -1e9, near: 0, blockedSaid: -1e9, x: 0, y: 0, z: 0, visible: false,
-        play: p.fixed === 'ball' || p.fixed === 'shuttle' ? { x: 0, y: 0, dx: 0, dy: 1, moving: 0, act: 'idle', u: 0, jump: 0 } : null,
+        play: p.fixed === 'ball' || p.fixed === 'shuttle' || p.fixed === 'pong' ? { x: 0, y: 0, dx: 0, dy: 1, moving: 0, act: 'idle', u: 0, jump: 0 } : null,
         hand: new THREE.Matrix4(), handL: new THREE.Matrix4(),
       });
     }
@@ -119,16 +121,18 @@ export class Crowd {
     const shm = new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, toneMapped: false });
     this.shadows = new Slot(sh, shm, people.length, scene);
     this.shadows.mesh.renderOrder = 1;
-    scene.add(this.ball, this.shuttle, ...this.rackets);
-    for (const r of this.rackets) r.matrixAutoUpdate = false;
+    scene.add(this.ball, this.shuttle, ...this.rackets, this.pongBall, ...this.paddles);
+    for (const r of [...this.rackets, ...this.paddles]) r.matrixAutoUpdate = false;
     this.bubbles = document.getElementById('bubbles')!;
   }
 
-  /** Is the player by one of the two games (to join with E)? three.js position in. */
-  nearGame(pos: THREE.Vector3): 'ball' | 'shuttle' | null {
+  /** Is the player by one of the games (to join with E)? three.js position in. */
+  nearGame(pos: THREE.Vector3): 'ball' | 'shuttle' | 'pong' | null {
     const x = pos.x, y = -pos.z;
     if (!this.paused.ball && x > -118.5 && x < -102.5 && y > 88.5 && y < 116.5 && Math.abs(pos.y - 0.04) < 1) return 'ball';
     if (!this.paused.shuttle && x > -125 && x < -116 && y > 178.5 && y < 195.5 && Math.abs(pos.y + 2.45) < 1) return 'shuttle';
+    const [tx, ty] = PONG.table;
+    if (!this.paused.pong && Math.abs(x - tx) < 3.4 && Math.abs(y - ty) < 2.2 && Math.abs(pos.y - PONG.ground) < 0.6) return 'pong';
     return null;
   }
 
@@ -138,13 +142,13 @@ export class Crowd {
   }
 
   update(dt: number, camera: THREE.PerspectiveCamera, player: THREE.Vector3, active: boolean) {
-    this.brain.work(this.brain.pending() > 20 ? 8 : 4);
+    this.brain.work(this.brain.pending() > 20 ? 4 : 2);   // ms of path finding a frame (sliced: no spikes)
     const T = nowT();
     this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.pv);
     const cam = camera.position;
     const now = performance.now();
-    for (const r of this.rackets) r.visible = false;
+    for (const r of [...this.rackets, ...this.paddles]) r.visible = false;
     for (const f of this.figs) {
       f.visible = false;
       let st = this.brain.state(f.p, T, this.st);
@@ -166,7 +170,7 @@ export class Crowd {
       const ease = Math.min(1, dt * 6);
       f.ox += (wantX - f.ox) * ease; f.oz += (wantZ - f.oz) * ease;
       x += f.ox; z += f.oz;
-      const y = this.nav.height(x, -z);
+      const y = f.p.fixed === 'pong' ? PONG.ground : this.nav.height(x, -z);
       f.x = x; f.y = y; f.z = z; f.visible = true;
       this.sph.center.set(x, y + 1, z); this.sph.radius = 1.4;
       const inView = this.frustum.intersectsSphere(this.sph);
@@ -199,9 +203,11 @@ export class Crowd {
   /** The two who are always playing: their place comes from games.ts. */
   private game(f: Figure, T: number, st: State): State | null {
     const pl = f.play!;
-    const ball = f.p.fixed === 'ball';
-    if (ball ? this.paused.ball : this.paused.shuttle) { st.visible = false; return st; }
-    if (ball) {
+    const ball = f.p.fixed === 'ball', pong = f.p.fixed === 'pong';
+    if (ball ? this.paused.ball : pong ? this.paused.pong : this.paused.shuttle) { st.visible = false; if (pong && f.p.slot === 0) this.pongBall.visible = false; return st; }
+    if (pong) {
+      pingpong(T, f.p.slot, pl, this.pongBall);
+    } else if (ball) {
       this.dribbleU = (T * 1.8) % 1;
       this.ballHolder = Math.floor(T / 9) % 2;
       basketball(T, f.p.slot, pl, this.ballPos);
@@ -238,6 +244,14 @@ export class Crowd {
         case 'guard': J.shL = J.shR = 0.5; J.elL = J.elR = 0.3; J.kneeL -= 0.35; J.kneeR -= 0.35; J.hipL += 0.3; J.hipR += 0.3;
           if (pl.jump > 0.05) armsUp = 1; break;
         case 'ready': J.shR = 0.9; J.elR = 1.2; J.shL = 0.5; J.elL = 0.6; J.kneeL -= 0.25; J.kneeR -= 0.25; J.hipL += 0.2; J.hipR += 0.2; break;
+        case 'pready': J.shR = 0.55; J.elR = 1.35; J.shL = 0.45; J.elL = 0.9; J.kneeL -= 0.3; J.kneeR -= 0.3; J.hipL += 0.25; J.hipR += 0.25; J.lean += 0.12; break;
+        case 'drive': {                            // table tennis: bat back low, then up and through in front
+          const u = pl.u;
+          J.shR = u < 0.35 ? 0.55 - u / 0.35 * 0.8 : -0.25 + (u - 0.35) / 0.65 * 1.75;
+          J.elR = u < 0.35 ? 1.35 - u / 0.35 * 0.45 : 0.9 + (u - 0.35) / 0.65 * 0.8;
+          J.shL = 0.45; J.elL = 0.9; J.kneeL -= 0.3; J.kneeR -= 0.3; J.hipL += 0.25; J.hipR += 0.25; J.lean += 0.12;
+          break;
+        }
         case 'swing': {                            // back, over the head, through
           const u = pl.u;
           J.shR = u < 0.45 ? 0.9 + u / 0.45 * 2.0 : 2.9 - (u - 0.45) / 0.55 * 3.2;
@@ -289,6 +303,13 @@ export class Crowd {
     }
     if (p.fixed === 'shuttle') {                  // the racket in the right hand, head along the forearm
       const r = this.rackets[p.slot];
+      this.m.makeRotationX(Math.PI).setPosition(0, -0.31, -0.02);
+      r.matrix.multiplyMatrices(f.hand, this.m);
+      r.matrixWorldNeedsUpdate = true;
+      r.visible = true;
+    }
+    if (p.fixed === 'pong') {                     // the bat in the right hand
+      const r = this.paddles[p.slot];
       this.m.makeRotationX(Math.PI).setPosition(0, -0.31, -0.02);
       r.matrix.multiplyMatrices(f.hand, this.m);
       r.matrixWorldNeedsUpdate = true;

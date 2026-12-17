@@ -1,6 +1,6 @@
 @echo off
 rem Rebuild the campus .blend from the scripts, bake the lighting, export web/public/assets/campus, slim it
-rem and measure the NPCs' walkable grid.
+rem measure the NPCs' walkable grid and make the phone tier's model.
 rem Logs: out\campus\build.log, out\campus\bake.log. Done marker: out\campus\bake_done.txt
 cd /d "%~dp0"
 set BLENDER=D:\Tools\Blender\blender-5.2.1-windows-x64\blender.exe
@@ -18,6 +18,9 @@ if not exist node_modules\@gltf-transform\core call npm install --no-audit --no-
 call npm run slim
 set SLIM=%ERRORLEVEL%
 if %SLIM%==0 call npm run nav
+if %SLIM%==0 set SLIM=%ERRORLEVEL%
+rem the phone (low) quality tier: scene_low.glb with 2K colour atlases (tools/tiers.mjs)
+if %SLIM%==0 call npm run tiers
 if %SLIM%==0 set SLIM=%ERRORLEVEL%
 popd
 echo exit %SLIM% > out\campus\bake_done.txt
