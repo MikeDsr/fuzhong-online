@@ -7,6 +7,8 @@ Species (what grows on the campus photos):
           tiers of drooping needle foliage, conical outline
   shrub   rounded clipped shrub (privet / boxwood), small leaves
   bamboo  竹 clump (boiler-house lane): thin green culms, sprays of narrow leaves in the upper half
+  cherry  樱花 in bloom (east end of the 教学楼, owner photos 2026-12-20): lime-washed trunk splitting low into
+          a few rising limbs, a wide domed crown of pink flower clusters
 
 Leaf cards carry
   * UVs into one quarter of a 2x2 cluster atlas (blender/campus/tex/leaf_*.png),
@@ -33,6 +35,8 @@ SPECIES = {
     'cedar': dict(leaf='leaf_needle', height=(11.0, 16.0), crown=(3.2, 4.4), card=(1.0, 1.4),
                   r0=(0.2, 0.3)),
     'bamboo': dict(leaf='leaf_bamboo', height=(5.0, 7.0), culms=(14, 22), card=(0.7, 1.0)),
+    'cherry': dict(leaf='leaf_blossom', height=(7.6, 8.4), trunk=(2.0, 2.3), crown=(3.8, 4.4), cards=2600,
+                   card=(0.5, 0.78), limbs=(3, 4), r0=(0.14, 0.17), tint=(1.0, 1.0, 1.0), ao0=0.62),
     'shrub': dict(leaf='leaf_small', height=(1.1, 1.6), crown=(0.6, 0.9), cards=170, card=(0.45, 0.6)),
 }
 
@@ -215,7 +219,7 @@ def broadleaf(name, species, seed, coll, white=False):
     n = r.randint(*S['limbs'])
     for i in range(n):
         az = 2 * math.pi * (i + r.uniform(-0.25, 0.25)) / n
-        el = math.radians(r.uniform(38, 62) if species == 'broad' else r.uniform(55, 72))
+        el = math.radians(r.uniform(38, 62) if species in ('broad', 'cherry') else r.uniform(55, 72))
         d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
         grow(top, d, ch * r.uniform(0.32, 0.42), r0 * 0.7, 1)
     t.limb(top, top + Vector((0, 0, ch * 0.45)), r0 * 0.6, r0 * 0.25, seg=6)
@@ -233,12 +237,142 @@ def broadleaf(name, species, seed, coll, white=False):
             continue
         out = Vector((rel.x / R ** 2, rel.y / R ** 2, rel.z / rz ** 2)).normalized()
         nrm = (out * 0.75 + _rng_unit(r) * 0.6)
-        ao = 0.38 + 0.62 * min(1.0, e) ** 1.6
+        a0 = S.get('ao0', 0.38)
+        ao = a0 + (1 - a0) * min(1.0, e) ** 1.6
         ao *= 0.78 + 0.22 * (p.z - zmin) / (zmax - zmin)
         t.card(p, nrm, Vector((0, 0, 1)) + _rng_unit(r) * 0.8, r.uniform(*S['card']), r.randrange(4), ao,
                out * 0.85 + Vector((0, 0, 0.25)))
     mats = [_mat_bark(), _mat_leaf(S['leaf'])] + ([_mat_whitewash()] if white else [])
     return t.finish(name, mats, coll)
+
+
+def cherry(name, seed, coll, young=False):
+    """樱花 in full bloom (owner photos 2026-12-20, east end of the 教学楼): a short lime-washed trunk that splits
+    at about 1.5 m into four to six crooked limbs rising in a wide V; along every limb side branches grow out,
+    and along those twigs, down to finger-thin ones; together they fill a broad dome about 8 m high and 9 m
+    across. The flowers sit in small dense sprays along all the thin wood, so the crown is a soft pink mass with
+    dark branches showing through it. young: the thin tree beside it (one stem, a few limbs, a narrow open crown).
+    Branches are polylines of short crooked pieces; side shoots come off along them (not only at the ends),
+    longer near the base of a branch; everything is steered back inside the dome."""
+    S = SPECIES['cherry']
+    r = random.Random(seed)
+    t = Tree(name)
+    k = 0.55 if young else 1.0
+    th = (1.7 if young else r.uniform(1.35, 1.6))
+    r0 = 0.05 if young else r.uniform(0.15, 0.17)
+    # the dome the crown fills: centre, half width, half height
+    Cz, Rh, Rv = th + 3.4 * k, 5.0 * k, 3.5 * k
+    C = Vector((0, 0, Cz))
+    lean = Vector((r.uniform(-0.12, 0.12), r.uniform(-0.12, 0.12), 0))
+    top = Vector((0, 0, th)) + lean
+    mid = Vector((0, 0, 1.15)) + lean * (1.15 / th)
+    t.limb((0, 0, -0.2), mid, r0 * 1.18, r0 * 1.05, seg=12, mat=2)            # lime wash (photos)
+    t.limb(mid, top, r0 * 1.05, r0 * 0.95, seg=12)
+    twigs = []                                    # (p, q, depth) of the thin wood that carries flowers
+
+    def inside(p):
+        rel = p - C
+        return (rel.x / Rh) ** 2 + (rel.y / Rh) ** 2 + (rel.z / Rv) ** 2
+
+    def branch(p, d, L, rad, depth):
+        seg = 0.32 * k if depth <= 2 else 0.22 * k
+        n = max(2, int(L / seg))
+        q = p
+        dd = d.normalized()
+        pts = [p]
+        for i in range(n):
+            # crooked: a random turn each piece; the thick wood rises, the thin wood spreads and droops a little;
+            # steered back when it leaves the dome
+            dd = dd + _rng_unit(r) * (0.3 if depth >= 2 else 0.26)
+            if depth <= 1:
+                dd += Vector((0, 0, 0.035))
+            else:
+                h = Vector((dd.x, dd.y, 0))
+                if h.length > 1e-3:
+                    dd += h.normalized() * 0.05 - Vector((0, 0, 0.025 * (depth - 1)))
+            e = inside(q)
+            if e > 0.8:
+                dd -= (q - C).normalized() * (0.6 * (e - 0.8) + 0.1)
+            if dd.z < -0.45:
+                dd.z = -0.45
+            dd.normalize()
+            q2 = q + dd * (L / n)
+            f = i / n
+            ra, rb = rad * (1 - 0.55 * f), rad * (1 - 0.55 * (i + 1) / n)
+            if depth <= 3 or ra > 0.007:            # (the finest twigs are inside the flowers: not built)
+                t.limb(q, q2, max(ra, 0.004), max(rb, 0.0035),
+                       seg=8 if depth == 0 else 6 if depth == 1 else 4 if depth == 2 else 3)
+            if depth >= 2:
+                twigs.append((q, q2, depth))
+            pts.append(q2)
+            q = q2
+        if depth >= (4 if young else 5) or rad < 0.005:
+            return
+        # side shoots along the branch, alternating, longer near its base
+        m = max(1, int(L / ((0.45 if depth <= 1 else 0.3) * k)))
+        for j in range(m):
+            f = (j + r.uniform(0.3, 0.9)) / (m + 0.5)
+            if depth <= 1 and f < 0.35:              # the limbs are bare low down (photos)
+                continue
+            i = min(len(pts) - 2, int(f * (len(pts) - 1)))
+            a, b = pts[i], pts[i + 1]
+            base = a + (b - a) * r.random()
+            bd = (b - a).normalized()
+            side = bd.cross(Vector((0, 0, 1)))
+            if side.length < 1e-3:
+                side = Vector((1, 0, 0))
+            side = (Matrix.Rotation(r.uniform(0, 2 * math.pi), 3, bd) @ side.normalized())
+            ang = r.uniform(0.6, 1.1)
+            nd = (bd * math.cos(ang) + side * math.sin(ang)).normalized()
+            if nd.z < 0 and depth <= 1:
+                nd.z = abs(nd.z) * 0.5
+            Ls = L * (1.0 - 0.6 * f) * r.uniform(0.45, 0.65)
+            if Ls < 0.12 * k:
+                continue
+            branch(base, nd, Ls, rad * (1 - 0.55 * f) * 0.6, depth + 1)
+        # the end goes on as a fork
+        if depth <= 3:
+            for _ in range(2):
+                nd = (dd + _rng_unit(r) * 0.6).normalized()
+                branch(q, nd, L * r.uniform(0.35, 0.5), rad * 0.45 * 0.7, depth + 1)
+
+    n = 3 if young else r.randint(5, 6)
+    for i in range(n):
+        az = 2 * math.pi * (i + r.uniform(-0.25, 0.25)) / n
+        el = math.radians(r.uniform(34, 48) if i % 2 else r.uniform(48, 62))
+        d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
+        base = top - Vector((0, 0, r.uniform(0.0, 0.3)))
+        branch(base, d, r.uniform(4.6, 5.4) * k, r0 * 0.42, 1)
+    # flowers: small cards in sprays all along the thin wood (finer and denser on the outer twigs)
+    for p, q, depth in twigs:
+        L = (q - p).length
+        nc = max(1, int(L / ((0.055 if depth >= 4 else 0.08) * k) * (0.7 if young else 1.0)))
+        for i in range(nc):
+            c = p + (q - p) * r.random() + _rng_unit(r) * 0.12 * k
+            if c.z < th + 0.2:
+                continue
+            rel = c - C
+            e = math.sqrt(inside(c))
+            out = Vector((rel.x / Rh ** 2, rel.y / Rh ** 2, rel.z / Rv ** 2)).normalized()
+            nrm = (out * 0.55 + _rng_unit(r) * 0.8)
+            ao = 0.9 + 0.1 * min(1.0, e)
+            t.card(c, nrm, Vector((0, 0, 1)) + _rng_unit(r) * 0.9, r.uniform(0.19, 0.3) * (0.9 if young else 1.0),
+                   r.randrange(4), ao, out * 0.8 + Vector((0, 0, 0.3)))
+    return t.finish(name, [_mat_bark_cherry(), _mat_leaf(S['leaf']), _mat_whitewash()], coll)
+
+
+def _mat_bark_cherry():
+    """Cherry bark: grey-brown, lighter than the other trees' (photos)."""
+    m = bpy.data.materials.get('tree_bark_cherry')
+    if m:
+        return m
+    m = bpy.data.materials.new('tree_bark_cherry')
+    if m.node_tree is None:
+        m.use_nodes = True
+    b = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    b.inputs['Base Color'].default_value = (0.15, 0.115, 0.10, 1)
+    b.inputs['Roughness'].default_value = 0.85
+    return m
 
 
 def cedar(name, seed, coll):
@@ -518,6 +652,7 @@ VARIANTS = {   # variant name: (builder, species, seed)
     'shrub_0': ('shrub', 41), 'shrub_1': ('shrub', 42),
     'bamboo_0': ('bamboo', 51), 'bamboo_1': ('bamboo', 52),
     'broadw_0': ('broadw', 14), 'broadw_1': ('broadw', 15),     # street trees with lime-washed trunks
+    'cherry_0': ('cherry', 61), 'cherry_1': ('cherryy', 62),    # 樱花: big, young (owner photos)
 }
 
 
@@ -534,6 +669,8 @@ def make_variants():
             bamboo(f'tree_{vname}', seed, coll)
         elif sp == 'broadw':
             broadleaf(f'tree_{vname}', 'broad', seed, coll, white=True)
+        elif sp in ('cherry', 'cherryy'):
+            cherry(f'tree_{vname}', seed, coll, young=(sp == 'cherryy'))
         else:
             broadleaf(f'tree_{vname}', sp, seed, coll)
         out[vname] = coll

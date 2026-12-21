@@ -1,20 +1,22 @@
 import * as THREE from 'three';
 import type { MeshBVH } from 'three-mesh-bvh';
 import type { Frame } from './input';
-import type { Collider } from './world';
-import { buildAvatar, disposeAvatar, type Avatar } from './avatar';
+import type { Collider, Seat } from './world';
+import type { Hands } from './piano';
+import { FIG_SCALE, buildAvatar, disposeAvatar, type Avatar } from './avatar';
 import type { Look } from './profile';
 import { gait, newJoints } from './gait';
 
 const RADIUS = 0.28;
 const HEIGHT = 1.72;
-const EYE = 1.6;
+const EYE = 1.55;         // first-person eye height (the figure's eyes at FIG_SCALE 0.95)
 const WALK = 4.6;     // owner: normal walking as fast as the old run
 const RUN = 7.5;
 const GRAVITY = -22;
 const JUMP_V = 6.2;
 const STEP = 0.45;     // walk up kerbs and steps up to this height (the 主席台 tiers are 0.4 m)
 const STEP_N = 6;
+const R_FURN = 0.2;     // capsule radius against classroom furniture: the aisles between desks are 0.43 m
 const WALKABLE = Math.cos(THREE.MathUtils.degToRad(50)); // steeper than this is a wall: you slide off it
 
 function blobShadow() {
@@ -61,6 +63,7 @@ export class Player {
 
   constructor(private scene: THREE.Scene, spawn: THREE.Vector3, yaw: number, look?: Look) {
     this.avatar = buildAvatar(look, true);
+    this.avatar.group.scale.setScalar(FIG_SCALE);
     this.pos.copy(spawn);
     this.yaw = this.facing = yaw;
     scene.add(this.avatar.group, this.shadow);
@@ -70,6 +73,7 @@ export class Player {
   setLook(look: Look) {
     const old = this.avatar;
     const a = buildAvatar(look, true);
+    a.group.scale.setScalar(FIG_SCALE);
     a.group.position.copy(old.group.position);
     a.group.rotation.copy(old.group.rotation);
     a.group.visible = old.group.visible;
@@ -80,12 +84,73 @@ export class Player {
     this.avatar = a;
   }
 
+  // ---- sitting on a classroom chair (E; walking or jumping stands up)
+  seat: Seat | null = null;
+  private standPos = new THREE.Vector3();
+  private sitDrop = 0;                 // how far the hips come down when seated (figure scale)
+
+  sit(s: Seat) {
+    this.standPos.copy(this.pos);
+    this.seat = s;
+    this.vel.set(0, 0, 0);
+    this.facing = s.facing;
+    // hips on the seat (0.445 m): the hip pivot stands 0.86 up, the shin and shoe are 0.45 long
+    this.sitDrop = (this.avatar.legL.position.y - 0.45) * FIG_SCALE;
+  }
+
+  /** At the piano: where the hands are over the keys (piano.ts); null elsewhere. */
+  hands: Hands | null = null;
+
+  stand() {
+    if (!this.seat) return;
+    this.seat = null;
+    this.hands = null;
+    this.avatar.armL.rotation.z = this.avatar.armR.rotation.z = 0;
+    this.pos.copy(this.standPos);
+    this.vel.set(0, 0, 0);
+    this.sitDrop = 0;
+  }
+
+  private updateSeated(dt: number, colliders: Collider[], camera: THREE.PerspectiveCamera) {
+    const s = this.seat!, a = this.avatar;
+    this.pos.copy(s.p);
+    this.onGround = true;
+    a.group.position.set(s.p.x, s.p.y - this.sitDrop, s.p.z);
+    a.group.rotation.set(0, s.facing, 0);
+    a.group.visible = !this.firstPerson;
+    // thighs forward, shins down, forearms on the desk
+    const k = Math.min(1, dt * 8);
+    const ease = (o: THREE.Object3D, v: number) => { o.rotation.x += (v - o.rotation.x) * k; };
+    ease(a.legL, 1.5); ease(a.legR, 1.5); ease(a.kneeL, -1.5); ease(a.kneeR, -1.5);
+    const h = this.hands;
+    if (h) {
+      // at the piano: forearms out over the keys, each hand to its notes (the shoulders swing it across),
+      // a little dip as it strikes
+      const sx = 0.29;                                  // the shoulders, either side of the bench's middle (m)
+      const side = (o: THREE.Object3D, x: number, s0: number) => {
+        const want = Math.asin(THREE.MathUtils.clamp((x - s0) / 0.55, -0.85, 0.85));
+        o.rotation.z += (want - o.rotation.z) * Math.min(1, dt * 14);
+      };
+      side(a.armL, h.l, -sx); side(a.armR, h.r, sx);
+      ease(a.armL, 0.5 - 0.05 * h.hitL); ease(a.armR, 0.5 - 0.05 * h.hitR);
+      ease(a.elbowL, 1.22 - 0.22 * h.hitL); ease(a.elbowR, 1.22 - 0.22 * h.hitR);
+    } else {
+      ease(a.armL, 0.55); ease(a.armR, 0.55); ease(a.elbowL, 1.0); ease(a.elbowR, 1.0);
+    }
+    this.shadow.visible = false;
+    this.updateCamera(dt, camera, colliders.filter((c) => c.static).map((c) => c.mesh));
+  }
+
   update(dt: number, f: Frame, colliders: Collider[], camera: THREE.PerspectiveCamera) {
     // look
     const sens = 0.0023 * this.sens;
     this.yaw -= f.lookDX * sens;
     this.pitch = THREE.MathUtils.clamp(this.pitch - f.lookDY * sens, -1.35, 1.2);
     if (f.toggleView) this.firstPerson = !this.firstPerson;
+    if (this.seat) {
+      if (Math.hypot(f.moveX, f.moveY) > 0.3 || f.jump) this.stand();
+      else { this.updateSeated(dt, colliders, camera); return; }
+    }
 
     // horizontal movement relative to camera yaw
     const len = Math.min(1, Math.hypot(f.moveX, f.moveY));
@@ -100,6 +165,8 @@ export class Player {
       mz = (fz * f.moveY + rz * f.moveX) / n;
     }
     if (f.jump && this.onGround) { this.vel.y = JUMP_V; this.onGround = false; }
+    const all = colliders;
+    colliders = this.nearby(all, speed * dt);
 
     // integrate in substeps with capsule-vs-BVH collision
     const steps = Math.max(2, Math.ceil(dt / 0.01));
@@ -179,7 +246,8 @@ export class Player {
     this.ray.set(this.tA.set(this.pos.x, this.pos.y + 0.5, this.pos.z), this.tB.set(0, -1, 0));
     this.ray.far = 6;
     this.ray.firstHitOnly = true;
-    const hit = this.ray.intersectObject(colliders[0].mesh, false)[0];
+    const statics = all.filter((c) => c.static).map((c) => c.mesh);   // campus + 教学楼 interior
+    const hit = this.ray.intersectObjects(statics, false)[0];
     this.shadow.visible = !!hit && !this.firstPerson;
     if (hit) {
       this.shadow.position.set(this.pos.x, hit.point.y + 0.015, this.pos.z);
@@ -187,7 +255,7 @@ export class Player {
       this.shadow.scale.setScalar(fade);
     }
 
-    this.updateCamera(dt, camera, colliders[0].mesh);
+    this.updateCamera(dt, camera, statics);
   }
 
   private stepRes = new THREE.Vector3();
@@ -203,9 +271,14 @@ export class Player {
     if (this.pos.y < from.y + STEP * 0.9) { this.pos.copy(this.stepRes); return; }   // no head room
     // probe a capsule radius ahead: the capsule's centre has to be over the step to land on it
     const k = Math.max(1, (RADIUS + 0.06) / want);
-    this.pos.x += dx * k;
-    this.pos.z += dz * k;
-    this.collide(colliders);
+    // in short moves, each collided: one jump of 0.34 m could pass a thin wall (0.2 m partitions) and land on
+    // what is behind it (a urinal, a step), the player then bobbed up and down against the wall
+    const nk = Math.max(1, Math.ceil((want * k) / 0.1));
+    for (let i = 0; i < nk; i++) {
+      this.pos.x += (dx * k) / nk;
+      this.pos.z += (dz * k) / nk;
+      this.collide(colliders);
+    }
     if (Math.hypot(this.pos.x - from.x, this.pos.z - from.z) <= got + want * 0.3) { this.pos.copy(this.stepRes); return; }
     for (let n = 0; n <= STEP_N + 1; n++) {
       const y = this.pos.y;
@@ -215,33 +288,78 @@ export class Player {
     }
     const top = this.pos.y;
     if (top < from.y + 0.02) { this.pos.copy(this.stepRes); return; }   // nothing to step onto
+    if (this.onFurniture(colliders, top)) { this.pos.copy(this.stepRes); return; }   // chairs, desks: no
     // keep the normal stride, lifted onto the step (the edge is then below the capsule's round bottom)
     this.pos.set(from.x + dx, top, from.z + dz);
     this.vel.y = 0;
   }
 
+  private downRay = new THREE.Raycaster();
+  /** Would the capsule stand on classroom furniture at height top? (one is not stepped onto a chair) */
+  private onFurniture(colliders: Collider[], top: number) {
+    const ms = colliders.filter((c) => c.furniture).map((c) => c.mesh);
+    if (!ms.length) return false;
+    const r = this.downRay;
+    r.set(new THREE.Vector3(this.pos.x, top + 0.3, this.pos.z), new THREE.Vector3(0, -1, 0));
+    r.far = 0.4;
+    for (const [ox, oz] of [[0, 0], [R_FURN, 0], [-R_FURN, 0], [0, R_FURN], [0, -R_FURN]]) {
+      r.ray.origin.set(this.pos.x + ox, top + 0.3, this.pos.z + oz);
+      const h = r.intersectObjects(ms, false)[0];
+      if (h && h.point.y > top - 0.06) return true;
+    }
+    return false;
+  }
+
+  private near: Collider[] = [];
+  private sph = new THREE.Sphere();
+
+  /**
+   * The colliders that can touch the capsule this frame (performance: there are ~900, most of them door parts
+   * all over the 教学楼; every collide() went through all of them, 10-30 times a frame). A collider is kept when
+   * its bounding sphere comes within the capsule's reach plus this frame's move and a wide margin (steps, probes
+   * ahead, snapping down), so the result is the same as testing them all.
+   */
+  private nearby(colliders: Collider[], move: number) {
+    const out = this.near;
+    out.length = 0;
+    const cx = this.pos.x, cy = this.pos.y + HEIGHT / 2, cz = this.pos.z;
+    const reach = HEIGHT / 2 + RADIUS + move + 3;
+    for (const c of colliders) {
+      const g = c.mesh.geometry;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      const s = this.sph.copy(g.boundingSphere!).applyMatrix4(c.mesh.matrixWorld);
+      const d = Math.hypot(s.center.x - cx, s.center.y - cy, s.center.z - cz);
+      if (d < s.radius + reach) out.push(c);
+    }
+    return out;
+  }
+
+  private triPt = new THREE.Vector3();
+  private capPt = new THREE.Vector3();
+
   private collide(colliders: Collider[]) {
     for (const c of colliders) {
+      const R = c.furniture ? R_FURN : RADIUS;
       const bvh = (c.mesh.geometry as any).boundsTree as MeshBVH;
       this.inv.copy(c.mesh.matrixWorld).invert();
       this.seg.start.set(this.pos.x, this.pos.y + HEIGHT - RADIUS, this.pos.z).applyMatrix4(this.inv);
       this.seg.end.set(this.pos.x, this.pos.y + RADIUS, this.pos.z).applyMatrix4(this.inv);
       this.box.makeEmpty().expandByPoint(this.seg.start).expandByPoint(this.seg.end);
-      this.box.min.addScalar(-RADIUS);
-      this.box.max.addScalar(RADIUS);
-      const triPt = new THREE.Vector3(), capPt = new THREE.Vector3();
+      this.box.min.addScalar(-R);
+      this.box.max.addScalar(R);
+      const triPt = this.triPt, capPt = this.capPt;
       let touched = false;
       bvh.shapecast({
         intersectsBounds: (b) => b.intersectsBox(this.box),
         intersectsTriangle: (tri) => {
           const d = tri.closestPointToSegment(this.seg, triPt, capPt);
-          if (d < RADIUS) {
-            const depth = RADIUS - d;
+          if (d < R) {
+            const depth = R - d;
             const dir = capPt.sub(triPt).normalize();
             if (dir.y > WALKABLE) {
               // standing on walkable ground (also a slope): push straight up, so gravity does not
               // slide the capsule down along the slope's normal
-              const up = Math.min(depth / dir.y, RADIUS);
+              const up = Math.min(depth / dir.y, R);
               this.seg.start.y += up;
               this.seg.end.y += up;
             } else {
@@ -262,21 +380,21 @@ export class Player {
   private camTarget = new THREE.Vector3();
   private camWant = new THREE.Vector3();
 
-  private updateCamera(dt: number, camera: THREE.PerspectiveCamera, world: THREE.Mesh) {
+  private updateCamera(dt: number, camera: THREE.PerspectiveCamera, world: THREE.Mesh[]) {
     const cp = Math.cos(this.pitch);
     const dir = this.tA.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
     if (this.firstPerson) {
-      camera.position.set(this.pos.x, this.pos.y + EYE, this.pos.z);
+      camera.position.set(this.pos.x, this.pos.y + EYE - this.sitDrop, this.pos.z);
       camera.lookAt(this.tB.copy(camera.position).add(dir));
       return;
     }
-    this.camTarget.set(this.pos.x, this.pos.y + 1.5, this.pos.z);
+    this.camTarget.set(this.pos.x, this.pos.y + 1.45 - this.sitDrop, this.pos.z);
     // keep the camera out of walls
     const back = this.tB.copy(dir).negate();
     this.ray.set(this.camTarget, back);
     this.ray.far = this.camDist;
     this.ray.firstHitOnly = true;
-    const hit = this.ray.intersectObject(world, false)[0];
+    const hit = this.ray.intersectObjects(world, false)[0];
     const dist = hit ? Math.max(0.4, hit.distance - 0.25) : this.camDist;
     this.camWant.copy(this.camTarget).addScaledVector(back, dist);
     camera.position.lerp(this.camWant, Math.min(1, dt * 18));

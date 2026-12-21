@@ -4,6 +4,7 @@ import { HAIRS, HAIR_COLORS, saveProfile, type Gender, type Profile } from './pr
 import { EVENTS, SPORTS_MAX, fmt, sportsScore, totalScore, type Board, type Growth, type MeetRecord } from './growth';
 import { boardCsv, boardPicture, download, safeName, savePng, today, transcript } from './report';
 import { TIER_NAME, type Tier } from './tier';
+import { checkName, checkPassword, cleanName, type AccountService } from './account';
 
 /**
  * The menu (Tab, Esc, or ≡ on phones): 游戏 (continue + settings), 角色 (looks + name, with a turning
@@ -19,6 +20,7 @@ export interface PanelHooks {
   quality: () => { tier: Tier; auto: boolean; detected: Tier; autoTier: Tier; capped: boolean; gpu: string };   // the running tier
   onMeet: () => void;                   // 报名参加运动会
   meetBlocked: () => string;            // why a meet cannot start now ('' = it can)
+  onEnter: () => void;                  // 进入校园 (as the logged-in player or as a guest)
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -32,13 +34,22 @@ export class Panel {
   private sheet: HTMLCanvasElement | null = null;
   private get name() { return this.profile.name.trim() || '无名同学'; }
 
-  constructor(private profile: Profile, private hooks: PanelHooks, private growth: Growth, private board: Board) {
+  /** false until the player first enters the campus from the 角色 page (logged in, registered or as a guest):
+   * until then the menu does not close on Tab, Esc or a click beside it. */
+  entered = false;
+  private mode: 'login' | 'register' = 'login';
+  private busy = false;
+
+  constructor(private profile: Profile, private hooks: PanelHooks, private growth: Growth, private board: Board,
+              private acct: AccountService) {
     const root = $('panel');
     root.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
       b.addEventListener('click', () => this.show(b.dataset.tab!)));
     $('resume').addEventListener('click', () => hooks.onResume());
     // a click on the dim backdrop (outside the card) also continues
-    root.addEventListener('pointerdown', (e) => { if (e.target === root) hooks.onResume(); });
+    root.addEventListener('pointerdown', (e) => { if (e.target === root && this.entered) hooks.onResume(); });
+    $('enter').addEventListener('click', () => { this.entered = true; hooks.onEnter(); });
+    this.initAccount();
 
     // ---- 游戏
     const sens = $('set-sens') as HTMLInputElement;
@@ -90,6 +101,7 @@ export class Panel {
     const name = $('role-name') as HTMLInputElement;
     name.value = profile.name;
     name.addEventListener('input', () => {
+      if (this.acct.current()) return;               // a player with an account is called by the user name
       profile.name = name.value.slice(0, 12);
       this.save();
     });
@@ -121,6 +133,7 @@ export class Panel {
     $('panel').classList.remove('hidden');
     this.refresh();
     this.show(tab ?? this.tab);
+    this.accountView();
   }
 
   close() {
@@ -250,7 +263,101 @@ export class Panel {
     }
   }
 
+  // ---------------------------------------------------------------- account (top of the 角色 page)
+  private initAccount() {
+    const name = $('acct-name') as HTMLInputElement, pass = $('acct-pass') as HTMLInputElement;
+    const pass2 = $('acct-pass2') as HTMLInputElement;
+    this.seg('acct-mode', (v) => { this.mode = v as 'login' | 'register'; this.msg(''); this.accountView(); });
+    $('acct-form').addEventListener('submit', (e) => { e.preventDefault(); void this.submit(); });
+    $('acct-logout').addEventListener('click', () => {
+      this.acct.logout();
+      this.msg('');
+      this.profile.name = '';
+      this.save();
+      this.accountView();
+    });
+    // registering: say at once whether the name is free
+    let t = 0;
+    name.addEventListener('input', () => {
+      clearTimeout(t);
+      if (this.mode !== 'register') { this.msg(''); return; }
+      t = window.setTimeout(async () => {
+        const why = checkName(name.value);
+        if (why) { this.msg(name.value ? why : '', 'err'); return; }
+        const v = name.value, taken = await this.acct.nameTaken(v);
+        if (v !== name.value || this.mode !== 'register') return;      // typed on meanwhile
+        this.msg(taken ? '这个用户名已经有人用了，换一个吧' : '这个用户名可以用', taken ? 'err' : 'ok');
+      }, 250);
+    });
+    for (const el of [pass, pass2]) el.addEventListener('input', () => this.msg(''));
+    const a = this.acct.current();
+    if (a) this.adopt(a.name, a.look);
+    this.accountView();
+  }
+
+  private msg(t: string, kind: '' | 'err' | 'ok' = '') {
+    const m = $('acct-msg');
+    m.textContent = t;
+    m.className = `hint left acct-msg ${kind}`;
+  }
+
+  /** Show the form or "logged in as", the buttons' words, the name field. */
+  private accountView() {
+    const me = this.acct.current();
+    $('acct-out').classList.toggle('hidden', !!me);
+    $('acct-in').classList.toggle('hidden', !me);
+    $('acct-local').classList.toggle('hidden', this.acct.online);
+    if (me) $('acct-me').textContent = me.name;
+    const reg = this.mode === 'register';
+    $('acct-pass2-row').classList.toggle('hidden', !reg);
+    ($('acct-pass') as HTMLInputElement).autocomplete = reg ? 'new-password' : 'current-password';
+    $('acct-go').textContent = reg ? '注册并登录' : '登录';
+    $('role-title').textContent = reg && !me ? '选择角色（注册时一起保存）' : '选择角色';
+    $('enter').textContent = me ? (this.entered ? '继续游戏' : '进入校园') : (this.entered ? '继续游戏（游客）' : '以游客身份进入');
+    const nm = $('role-name') as HTMLInputElement;
+    nm.disabled = !!me;
+    nm.value = me ? me.name : this.profile.name;
+    nm.placeholder = me ? '' : '游客的名字（可不填）';
+    this.mark('acct-mode', this.mode);
+  }
+
+  private async submit() {
+    if (this.busy) return;
+    const name = ($('acct-name') as HTMLInputElement).value, pass = ($('acct-pass') as HTMLInputElement).value;
+    const reg = this.mode === 'register';
+    let why = checkName(name) || checkPassword(pass);
+    if (!why && reg && pass !== ($('acct-pass2') as HTMLInputElement).value) why = '两次输入的密码不一样';
+    if (why) { this.msg(why, 'err'); return; }
+    this.busy = true;
+    ($('acct-go') as HTMLButtonElement).disabled = true;
+    this.msg(reg ? '正在注册…' : '正在登录…');
+    try {
+      const r = reg ? await this.acct.register(name, pass, this.profile.look) : await this.acct.login(name, pass);
+      if (!r.ok) { this.msg(r.error, 'err'); return; }
+      ($('acct-pass') as HTMLInputElement).value = '';
+      ($('acct-pass2') as HTMLInputElement).value = '';
+      this.adopt(r.account.name, r.account.look);
+      this.msg(reg ? `注册成功，欢迎你，${cleanName(name)}` : `欢迎回来，${r.account.name}`, 'ok');
+      this.accountView();
+    } finally {
+      this.busy = false;
+      ($('acct-go') as HTMLButtonElement).disabled = false;
+    }
+  }
+
+  /** The account's name and look become the player's. */
+  private adopt(name: string, look: Profile['look']) {
+    this.profile.name = name;
+    this.profile.look = { ...look };
+    this.save();
+    this.fillHair();
+    this.refresh();
+    this.preview?.setLook(this.profile);
+    this.hooks.onLook(this.profile);
+  }
+
   private lookChanged() {
+    void this.acct.saveLook(this.profile.look);        // a logged-in player's look goes with the account
     this.save();
     this.refresh();
     this.preview?.setLook(this.profile);

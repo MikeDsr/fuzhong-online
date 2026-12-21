@@ -22,6 +22,7 @@ import os
 import sys
 import time
 import json
+import math
 import bpy
 
 ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -32,21 +33,37 @@ def arg(name, default):
 
 
 OUT = os.path.abspath(arg('--out', 'web/public/assets/gate'))
+# The 教学楼 interior (collection teach_in) is baked and exported on its own (--only teach_in, to
+# web/public/assets/teach_in): the web loads it after the campus and draws it only near the building.
+# The campus run leaves it out (it stays in the scene for the light, but is neither baked nor exported).
+ONLY = arg('--only', '')
+SEPARATE = ('teach_in', 'teach_cls')    # collection name prefixes baked on their own (teach_cls_s, teach_cls_n, ...)
+
+
+def in_part(c):
+    """Is collection c baked and exported by this run?"""
+    if ONLY:
+        return c == ONLY or c.startswith(ONLY + '_')
+    return not c.startswith(SEPARATE)
 RES = int(arg('--res', '4096'))
 SAMPLES = int(arg('--samples', '256'))
 HDR_SCALE = 8.0                                   # radiance range stored in [0,1]
+if ONLY:
+    HDR_SCALE = 2.0      # the interior is dim (lamps + bounce): a smaller range keeps 4x more precision in its darks
 DROP_PREFIX = ('cedar_', 'bush_')                 # old placeholder trees (gate scene); campus trees are
                                                   # collection instances: they shade the bake, and the
                                                   # web draws them from assets/trees (instanced)
 LIVE_MATS = {'clear_glass', 'cable', 'glass_dark', 'glass_navy', 'water_bottle',
-             'dome_metal', 'gold_leaf', 'school_badge'}   # shiny/metal or image-textured: lit live
+             'dome_metal', 'gold_leaf', 'school_badge',
+             'led_screen', 'led_sign', 'led_sign_blank', 'door_label'}                    # 教学楼 interior: lit screens, shown unlit at full brightness   # shiny/metal or image-textured: lit live
 DENSE_KEYS = ('_tiles', '_wadang', '_hips', '_ridge', '_rafters', 'lattice', 'door_', 'ped_gate',
               'retract_gate', 'stone_balls', 'cone_', 'furniture', 'details', 'house_number',
               'plaque_text', '_txt', 'guard_glass', 'guard_door',
               '_lines', '_goals', '_canopy', '_posts', '_dome', '_frames',
               'fence_', '_truss', '_rails', 'street_lamps', 'flagpoles', 'pingpong', 'garden_benches',
               'balustrade', 'court_gear', 'court_lines', 'garden_fence', 'tap_', 'space_frame', 'lanterns', 'nanmen_retract',
-              'pavilion_roof', '_ribs', 'lane_furniture', 'pavilion_couplets', 'pond_lotus')
+              'pavilion_roof', '_ribs', 'lane_furniture', 'pavilion_couplets', 'pond_lotus',
+              'teach_in_fixtures', 'teach_in_slogan', 'teach_in_wall_', 'teach_cls_')
 # (court_pads are large flat quads: a per-vertex bake leaves them black, so they go into the atlas;
 #  ground_far gets its own atlas, see GROUPS)
 GROUPS = [   # texture-bake groups: (name, predicate) — one atlas each
@@ -60,6 +77,8 @@ GROUPS = [   # texture-bake groups: (name, predicate) — one atlas each
     ('garden', lambda o: o['src_coll'] == 'garden'),         # 园子, 锅炉房 lane (garden.py)
     ('south', lambda o: o['src_coll'] == 'south'),           # 南门, name stone, 体育馆, bridge (south.py)
     ('ground', lambda o: o['src_coll'] == 'campus_ground'),
+    ('teach_in_rooms', lambda o: o['src_coll'] == 'teach_in' and o['src'].startswith('teach_in_room')),
+    ('teach_in', lambda o: o['src_coll'] == 'teach_in'),     # 教学楼 interior (--only teach_in)
     ('env', lambda o: True),
 ]
 
@@ -80,6 +99,10 @@ def select_only(objs):
 
 
 # ---------------------------------------------------------------- 1. clean + apply
+if not ONLY:     # the interior's lamps light the interior bakes only: the campus bake stays as it was
+    for o in sc.objects:
+        if o.type == 'LIGHT' and o.name.startswith(SEPARATE):
+            o.hide_render = True
 for o in list(sc.objects):
     if o.name.startswith(DROP_PREFIX):
         bpy.data.objects.remove(o, do_unlink=True)
@@ -99,7 +122,7 @@ for o in [o for o in sc.objects if o.type == 'MESH' and len(o.data.materials) > 
     bpy.ops.object.mode_set(mode='OBJECT')
 for o in [o for o in sc.objects if o.type == 'MESH' and not len(o.data.polygons)]:
     bpy.data.objects.remove(o, do_unlink=True)
-meshes = [o for o in sc.objects if o.type == 'MESH']
+meshes = [o for o in sc.objects if o.type == 'MESH' and in_part(o['src_coll'])]
 
 
 def mat_name(o):
@@ -162,10 +185,43 @@ bs.use_clear = True
 # atlas encoding: radiance / HDR_SCALE, sRGB transfer, no tone curve
 sc.view_settings.view_transform = 'Standard'
 sc.view_settings.look = 'None'
-sc.view_settings.exposure = -3.0          # 2^-3 = 1/8 = 1/HDR_SCALE
+sc.view_settings.exposure = -3.0 if HDR_SCALE == 8.0 else -math.log2(HDR_SCALE)   # 2^-3 = 1/8 = 1/HDR_SCALE
 sc.view_settings.gamma = 1.0
 sc.render.image_settings.file_format = 'WEBP'
 sc.render.image_settings.quality = 92
+
+
+def save_baked(img, path):
+    """Write a baked image (radiance / HDR_SCALE, sRGB). The interior (--only) is lit mostly by small lamps and
+    bounced light, which stays noisy even with many samples: its images go through Blender's denoiser (OIDN,
+    in the compositor) first. The campus bake is saved exactly as before."""
+    if not ONLY:
+        img.save_render(path, scene=sc)
+        return
+    r = sc.render
+    keep = (r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, r.use_compositing,
+            sc.compositing_node_group)
+    t = bpy.data.node_groups.new('bake_denoise', 'CompositorNodeTree')
+    t.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    n_img = t.nodes.new('CompositorNodeImage')
+    n_img.image = img
+    n_dn = t.nodes.new('CompositorNodeDenoise')
+    out = t.nodes.new('NodeGroupOutput')
+    t.links.new(n_img.outputs['Image'], n_dn.inputs['Image'])
+    t.links.new(n_dn.outputs['Image'], out.inputs[0])
+    if 'HDR' in n_dn.inputs:
+        n_dn.inputs['HDR'].default_value = True
+    sc.compositing_node_group = t
+    r.use_compositing = True
+    r.engine = 'BLENDER_WORKBENCH'                 # the scene itself is not needed: cheapest engine
+    r.resolution_x, r.resolution_y = img.size
+    r.resolution_percentage = 100
+    bpy.ops.render.render()
+    bpy.data.images['Render Result'].save_render(path, scene=sc)
+    (r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, r.use_compositing,
+     sc.compositing_node_group) = keep
+    bpy.data.node_groups.remove(t)
+    log(f'denoised {os.path.basename(path)}')
 
 
 def baked_material(name, image=None):
@@ -219,7 +275,7 @@ def bake_texture_group(gname, objs):
     bs.target = 'IMAGE_TEXTURES'
     bpy.ops.object.bake(type='COMBINED')
     path = os.path.join(OUT, f'{gname}.webp')
-    img.save_render(path, scene=sc)
+    save_baked(img, path)
     baked = bpy.data.images.load(path)
     m = baked_material(f'tbaked_{gname}', baked)
     for o in parts:
@@ -230,6 +286,26 @@ def bake_texture_group(gname, objs):
 
 def bake_vertex(objs):
     t = time.time()
+    if ONLY:
+        # the interior's boxes are big flat faces (whiteboards, door leaves, cabinets): baked at their four
+        # corners only, a face takes the dark of the corner it meets the wall at. Split long edges first so
+        # the light is sampled every ~0.4 m (the campus run is left as it was).
+        import bmesh
+        # Not the lettering (screen-wall 崇尚科学/培育英才, the classroom slogan): its glyph faces are thin
+        # concave polygons, split they get points inside the strokes / on the wall, baked as black dots.
+        for o in objs:
+            src = o.get('src', o.name)
+            if '_wall_' in src or 'slogan' in src:
+                continue
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            for _ in range(4):
+                long = [e for e in bm.edges if e.calc_length() > 0.4]
+                if not long:
+                    break
+                bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
+            bm.to_mesh(o.data)
+            bm.free()
     for o in objs:
         me = o.data
         for a in list(me.color_attributes):
@@ -302,7 +378,7 @@ def bake_light_group(objs, name='light'):
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'})
     bs.use_pass_color = True
     path = os.path.join(OUT, f'{name}.webp')
-    img.save_render(path, scene=sc)
+    save_baked(img, path)
     # export material: base colour = the detail texture only (TEXCOORD_0); the light map is a
     # separate file the web loader applies on TEXCOORD_1 (glTF has no light-map slot)
     for i, m in enumerate(me.materials):
@@ -333,20 +409,37 @@ for g, objs in groups.items():
 # two light maps: the plaza/roads, and the sports ground + library (so neither loses resolution)
 LIGHT_B = ('sports', 'library')
 LIGHT_C = ('garden', 'south')
+PFX = '_in' if ONLY else ''                      # interior light maps: light_in.webp ...
 lp_b = [o for o in lparts if o['src_coll'] in LIGHT_B]
 lp_c = [o for o in lparts if o['src_coll'] in LIGHT_C]
 lp_a = [o for o in lparts if o not in lp_b and o not in lp_c]
 lightmaps = {}
 if lp_a:
-    lightmaps['lbaked_light'] = bake_light_group(lp_a, 'light')
+    lightmaps['lbaked_light' + PFX] = bake_light_group(lp_a, 'light' + PFX)
 if lp_b:
-    lightmaps['lbaked_light_b'] = bake_light_group(lp_b, 'light_b')
+    lightmaps['lbaked_light_b' + PFX] = bake_light_group(lp_b, 'light_b' + PFX)
 if lp_c:
-    lightmaps['lbaked_light_c'] = bake_light_group(lp_c, 'light_c')
-lightmap = lightmaps.get('lbaked_light')
+    lightmaps['lbaked_light_c' + PFX] = bake_light_group(lp_c, 'light_c' + PFX)
+lightmap = lightmaps.get('lbaked_light' + PFX)
 
 # ---------------------------------------------------------------- 4. export
-select_only([o for o in sc.objects if o.type == 'MESH'])
+keep = set(o.name for o in sc.objects if o.type == 'MESH' and in_part(o.get('src_coll', '')))
+# a door split into material parts (glass, frame, handles) must swing as one: parent the parts to
+# the part that kept the door's name; the web moves the outermost door_ node
+door_parts = {}
+for o in sc.objects:
+    if o.name in keep and str(o.get('src', '')).startswith('door_'):
+        door_parts.setdefault(o['src'], []).append(o)
+for src, parts in door_parts.items():
+    if len(parts) < 2:
+        continue
+    head = next((o for o in parts if o.name == src), parts[0])
+    for o in parts:
+        if o is not head:
+            mw = o.matrix_world.copy()
+            o.parent = head
+            o.matrix_world = mw
+select_only([o for o in sc.objects if o.name in keep])
 glb = os.path.join(OUT, 'scene.glb')
 bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_apply=True,
                           export_extras=True, export_image_format='WEBP', export_image_quality=92,
@@ -358,7 +451,15 @@ bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True,
                           export_draco_position_quantization=20, export_draco_texcoord_quantization=16,
                           export_cameras=False,
                           export_lights=False)
-tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in sc.objects if o.type == 'MESH')
+tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in sc.objects if o.name in keep)
 with open(os.path.join(OUT, 'bake.json'), 'w') as f:
-    json.dump({'hdrScale': HDR_SCALE, 'tris': tris, 'lightMap': lightmap, 'lightMaps': lightmaps}, f)
+    meta = {'hdrScale': HDR_SCALE, 'tris': tris, 'lightMap': lightmap, 'lightMaps': lightmaps}
+    if ONLY == 'teach_cls' and sc.get('teach_rooms'):          # where the web puts copies of the furniture
+        meta['rooms'] = json.loads(sc['teach_rooms'])
+        meta['canon'] = json.loads(sc.get('teach_canon', '{}'))   # each variant's room centre (Blender)
+        meta['chairs'] = json.loads(sc.get('teach_chairs', '{}'))  # [x, y, z, facing] per variant (web: sit)
+        meta['boxes'] = json.loads(sc.get('teach_boxes', '{}'))    # each variant's room box (web: which is which)
+    if ONLY == 'teach_in' and sc.get('teach_pianos'):          # the piano bench(es): [x, y, z, facing] (web: play)
+        meta['pianos'] = json.loads(sc['teach_pianos'])
+    json.dump(meta, f)
 log(f'exported {glb} ({os.path.getsize(glb) / 1e6:.1f} MB, {tris} tris) in {time.time() - t0:.0f}s total')

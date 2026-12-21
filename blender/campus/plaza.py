@@ -21,7 +21,7 @@ from cbuild import MB, mat
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEX = os.path.join(HERE, 'tex')
 D = json.load(open(os.path.join(HERE, 'plaza.json')))
-TEX_SIZE = {'paving_wucai': 6.784, 'asphalt': 4.0, 'grass': 3.0, 'soil': 3.0, 'granite': 2.0}
+TEX_SIZE = {'paving_wucai': 6.784, 'asphalt': 4.0, 'grass': 3.0, 'soil': 3.0, 'granite': 2.0, 'tile_block': 1.2}
 
 Z_ROAD, Z_PAVE, Z_LAWN, Z_KERB = 0.012, 0.03, 0.13, 0.16
 

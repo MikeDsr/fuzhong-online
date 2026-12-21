@@ -4,6 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider } from './world';
+import { PERF_OFF } from './perf';
 
 /**
  * Campus trees: one small .glb per variant (blender/lib/trees.py) drawn as InstancedMesh at the
@@ -16,6 +17,72 @@ import type { Collider } from './world';
  */
 const TREE_GAIN = 0.9;
 const BARK_GAIN = 0.7;
+
+/**
+ * Performance: each variant is one InstancedMesh whose trees stand all over the campus, so three.js (which
+ * culls an InstancedMesh as a whole) drew every tree of it whenever any one was in view — trees behind the
+ * camera too; they were half the GPU time outside. Before each render (the main view, the floor mirror, each
+ * with its own camera) the trees in that camera's view are packed to the front of the instance buffer and only
+ * those are drawn. The trees in view are drawn as before.
+ */
+class TreeCull {
+  private sets: { inst: THREE.InstancedMesh; all: Float32Array; c: Float32Array; r: Float32Array; shown: number }[] = [];
+  private fr = new THREE.Frustum();
+  private pm = new THREE.Matrix4();
+  private s = new THREE.Sphere();
+
+  add(inst: THREE.InstancedMesh) {
+    const n = inst.count, all = new Float32Array(inst.instanceMatrix.array as Float32Array);
+    const g = inst.geometry;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    const c = new Float32Array(n * 3), r = new Float32Array(n);
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) {
+      m.fromArray(all, i * 16);
+      this.s.copy(g.boundingSphere!).applyMatrix4(m);
+      c[i * 3] = this.s.center.x; c[i * 3 + 1] = this.s.center.y; c[i * 3 + 2] = this.s.center.z;
+      r[i] = this.s.radius;
+    }
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.sets.push({ inst, all, c, r, shown: -1 });
+  }
+
+  install(scene: THREE.Scene) {
+    const prev = scene.onBeforeRender;
+    // (a Scene's onBeforeRender gets (renderer, scene, camera, renderTarget): at the start of each render)
+    scene.onBeforeRender = (...a: any[]) => {
+      (prev as (...x: any[]) => void).apply(scene, a);
+      this.update(a[2] as THREE.Camera);
+    };
+  }
+
+  private update(camera: THREE.Camera) {
+    camera.updateMatrixWorld();
+    this.fr.setFromProjectionMatrix(this.pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const s = this.s;
+    for (const t of this.sets) {
+      const dst = t.inst.instanceMatrix.array as Float32Array;
+      let k = 0;
+      const n = t.r.length;
+      let same = t.shown >= 0;
+      for (let i = 0; i < n; i++) {
+        s.center.set(t.c[i * 3], t.c[i * 3 + 1], t.c[i * 3 + 2]);
+        s.radius = t.r[i];
+        if (!this.fr.intersectsSphere(s)) continue;
+        if (same && (k >= t.shown || dst[k * 16 + 12] !== t.all[i * 16 + 12] || dst[k * 16 + 14] !== t.all[i * 16 + 14])) same = false;
+        if (!same) for (let j = 0; j < 16; j++) dst[k * 16 + j] = t.all[i * 16 + j];
+        k++;
+      }
+      if (same && k === t.shown) continue;          // the same trees as the last render: nothing to upload
+      t.inst.count = k;
+      t.shown = k;
+      t.inst.instanceMatrix.clearUpdateRanges();
+      t.inst.instanceMatrix.addUpdateRange(0, k * 16);
+      t.inst.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+const cull = new TreeCull();
 
 export async function loadTrees(scene: THREE.Scene, colliders: Collider[], get: (rel: string) => Promise<ArrayBuffer>) {
   const data = await get('assets/campus/trees.json')
@@ -70,8 +137,10 @@ export async function loadTrees(scene: THREE.Scene, colliders: Collider[], get: 
       inst.computeBoundingSphere();
       inst.name = `trees_${v}`;
       scene.add(inst);
+      if (!PERF_OFF) cull.add(inst);
     });
   }));
+  if (!PERF_OFF) cull.install(scene);
   if (trunks.length) {
     const g = BufferGeometryUtils.mergeGeometries(trunks.map((t) => {   // positions only: the parts differ
       const p = new THREE.BufferGeometry();

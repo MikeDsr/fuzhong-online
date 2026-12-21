@@ -256,6 +256,42 @@ def foliage(name, kind, n=1024, seed=5):
                     continue                      # ragged rounded-square outline
                 col = _shade(tip if r.random() < 0.16 else base, r, 0.55, 1.3)
                 _leaf(d, x, y, r.uniform(0, 2 * math.pi), q * r.uniform(0.03, 0.045), q * 0.017, col, r)
+        elif kind == 'blossom':                   # 樱花 in full bloom (owner photos 2026-12-20, east end of the
+            # 教学楼): thin dark twigs carrying dense clusters of five-petal flowers, pale pink to white with a
+            # deeper pink eye; a few small bronze young leaves
+            twig = (78, 54, 50, 255)
+            pinks = [(242, 156, 194), (236, 140, 184), (247, 178, 208), (230, 132, 176), (251, 200, 222)]
+            spots = []
+            for _ in range(4):                    # twigs across the card; flower clusters all along them
+                a = r.uniform(0, 2 * math.pi)
+                L = q * r.uniform(0.55, 0.8)
+                x0, y0 = c[0] - 0.5 * L * math.cos(a) + r.uniform(-0.1, 0.1) * q, \
+                    c[1] - 0.5 * L * math.sin(a) + r.uniform(-0.1, 0.1) * q
+                x1, y1 = x0 + L * math.cos(a), y0 + L * math.sin(a)
+                d.line([(x0, y0), (x1, y1)], fill=twig, width=S * 2)
+                for _k in range(r.randint(6, 9)):
+                    t = r.uniform(0.0, 1.0)
+                    spots.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+            for _ in range(6):                    # a few young bronze leaves
+                x, y = r.choice(spots)
+                _leaf(d, x + r.uniform(-0.05, 0.05) * q, y + r.uniform(-0.05, 0.05) * q, r.uniform(0, 2 * math.pi),
+                      q * 0.08, q * 0.03, _shade((118, 74, 52), r, 0.8, 1.2), r)
+            for sx, sy in spots:
+                for _ in range(r.randint(5, 10)):
+                    x, y = sx + r.gauss(0, 0.05) * q, sy + r.gauss(0, 0.05) * q
+                    if abs(x - c[0]) > 0.46 * q or abs(y - c[1]) > 0.46 * q:
+                        continue
+                    R_ = q * r.uniform(0.034, 0.05)
+                    col = r.choice(pinks)
+                    k = r.uniform(0.88, 1.03)
+                    col = tuple(int(min(255, v * k)) for v in col) + (255,)
+                    b0 = r.uniform(0, 2 * math.pi)
+                    for p_ in range(5):           # five round petals round the eye
+                        b = b0 + p_ * 2 * math.pi / 5
+                        px, py = x + R_ * 0.55 * math.cos(b), y + R_ * 0.55 * math.sin(b)
+                        d.ellipse([px - R_ * 0.52, py - R_ * 0.52, px + R_ * 0.52, py + R_ * 0.52], fill=col)
+                    e = R_ * 0.26
+                    d.ellipse([x - e, y - e, x + e, y + e], fill=(200, 104, 140, 255))
         else:                                     # 'small': dense small leaves (privet / boxwood shrubs)
             base = _srgb((0.05, 0.11, 0.03))
             for _ in range(260):
@@ -277,6 +313,26 @@ def foliage(name, kind, n=1024, seed=5):
     print('wrote', name)
 
 
+def tile_block(n=1024):
+    """Light grey ceramic block tiles, 300 x 150 mm in running bond, thin pale joints (the base walls and the
+    stair walls at the east end of the 教学楼, owner photos 2026-12-20). The texture covers 1.2 m."""
+    S = 1.2
+    ys, xs = np.mgrid[0:n, 0:n]
+    x = (xs + 0.5) / n * S
+    y = (ys + 0.5) / n * S
+    row = np.floor(y / 0.15).astype(int)
+    xo = x + np.where(row % 2 == 1, 0.15, 0.0)
+    col = np.floor(xo / 0.30).astype(int) % 4
+    fx = xo / 0.30 - np.floor(xo / 0.30)
+    fy = y / 0.15 - np.floor(y / 0.15)
+    tone = np.random.default_rng(23).uniform(size=(8, 4))[row % 8, col]
+    v = 0.40 + 0.05 * tone + 0.015 * noise(n, 30, 3)
+    edge = np.minimum(np.minimum(fx, 1 - fx) * 0.30, np.minimum(fy, 1 - fy) * 0.15)
+    v = v * (0.93 + 0.07 * np.clip(edge / 0.01, 0, 1))
+    v = np.where(edge < 0.0035, 0.55, v)
+    save('tile_block', np.stack([v * 0.99, v, v * 1.01], -1))
+
+
 def bark(n=512):
     ys, xs = np.mgrid[0:n, 0:n]
     fur = noise(n, 40, 3)
@@ -295,3 +351,5 @@ if __name__ == '__main__':
     foliage('leaf_box', 'box', n=512, seed=10)          # small cards: 512 px is enough
     foliage('leaf_boxy', 'boxy', n=512, seed=11)
     bark()
+    foliage('leaf_blossom', 'blossom', seed=12)           # (after the others: the shared noise rng is unchanged)
+    tile_block()

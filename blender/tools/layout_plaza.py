@@ -122,7 +122,7 @@ block = box(6.5, 27.0, 89.5, 120.0).buffer(-8, join_style=1).buffer(8, join_styl
 building = unary_union([
     box(15.05, 86.6, 22.70, 104.0), box(75.54, 86.6, 83.19, 111.9), box(22.70, 92.0, 40.10, 111.9),
     box(58.14, 92.0, 75.54, 111.9), box(40.10, 91.7, 58.14, 112.2), box(12.70, 96.3, 15.05, 104.0),
-    box(10.80, 96.4, 12.70, 100.5), box(12.70, 104.0, 22.70, 111.9), box(83.19, 96.3, 85.50, 111.9),
+    box(10.20, 96.0, 12.70, 100.85), box(12.70, 104.0, 22.70, 111.9), box(83.19, 96.3, 85.50, 111.9),
     box(85.50, 95.1, 112.70, 114.7)])
 half = box(-200, -200, 200, FRONT)
 fan = Point(CX, FRONT).buffer(FAN_R, 128).intersection(half)
@@ -723,6 +723,15 @@ trees += [['broad_1', 108.5, 77.2, 1.1, 0.95], ['broad_0', 114.0, 74.6, 4.0, 1.0
           ['broad_2', 120.0, 77.0, 5.2, 0.95], ['ginkgo_0', 124.0, 74.3, 0.4, 0.85],
           ['shrub_0', 106.6, 73.8, 3.1, 0.9], ['shrub_1', 110.8, 81.3, 1.7, 0.9], ['shrub_0', 117.6, 73.8, 5.9, 0.85],
           ['shrub_1', 119.0, 80.6, 2.6, 0.9]]
+
+# owner 2026-12-20 (two photos, spring): at the small east door of the teaching building, beside the steps up
+# along the wall: a big 樱花 left of the steps' foot, a young one further north (owner: without the street
+# lamp between them). GUESS: the exact spots (from the photos' composition).
+trees += [['cherry_0', 8.55, 105.7, 2.2, 1.0], ['cherry_1', 8.7, 98.9, 1.0, 1.0]]
+# owner (same day): they stand in a small planted bed, not in the concrete (a kerbed lawn strip along the
+# street). GUESS: its size.
+EAST_BED = box(7.55, 97.7, 9.6, 107.2)
+_lawn_d.append(EAST_BED)
 
 data = {
     'roads': polys(roads.union(REAR_YARD.difference(unary_union(REAR_BEDS)))),

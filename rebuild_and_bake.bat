@@ -1,5 +1,7 @@
 @echo off
-rem Rebuild the campus .blend from the scripts, bake the lighting, export web/public/assets/campus, slim it
+rem Rebuild the campus .blend from the scripts, bake the lighting, export web/public/assets/campus (and the
+rem teaching building interior to web/public/assets/teach_in and its classrooms' furniture to
+rem web/public/assets/teach_cls), slim it
 rem measure the NPCs' walkable grid and make the phone tier's model.
 rem Logs: out\campus\build.log, out\campus\bake.log. Done marker: out\campus\bake_done.txt
 cd /d "%~dp0"
@@ -11,6 +13,12 @@ if errorlevel 1 (echo build failed %ERRORLEVEL% > out\campus\bake_done.txt & ech
 echo [2/3] Baking... log: out\campus\bake.log
 "%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --out web\public\assets\campus --res 4096 --samples 192 > out\campus\bake.log 2>&1
 if errorlevel 1 (echo bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Bake failed, see out\campus\bake.log & pause & exit /b 1)
+echo [2b/3] Baking the teaching building interior... log: out\campus\bake_interior.log
+"%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --only teach_in --out web\public\assets\teach_in --res 4096 --samples 384 > out\campus\bake_interior.log 2>&1
+if errorlevel 1 (echo interior bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Interior bake failed, see out\campus\bake_interior.log & pause & exit /b 1)
+echo [2c/3] Baking the classrooms' furniture... log: out\campus\bake_rooms.log
+"%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --only teach_cls --out web\public\assets\teach_cls --res 2048 --samples 384 > out\campus\bake_rooms.log 2>&1
+if errorlevel 1 (echo rooms bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Classroom bake failed, see out\campus\bake_rooms.log & pause & exit /b 1)
 echo [3/3] Slimming the model for the web (drops data the web never uses; the picture stays the same),
 echo       then measuring where NPCs can walk (web\public\assets\campus\nav.png)...
 pushd web

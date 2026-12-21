@@ -403,8 +403,10 @@ def track(M, C):
 # ------------------------------------------------------------------ main
 def args():
     a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    o = {'cams': 'air', 'samples': 64, 'scale': 50}
+    o = {'cams': 'air', 'samples': 64, 'scale': 50, 'interior': True}
     for i, k in enumerate(a):
+        if k == '--no-interior':             # without the 教学楼 interior (teach_in.py)
+            o['interior'] = False
         if k == '--cams':
             o['cams'] = a[i + 1]
         elif k == '--samples':
@@ -497,6 +499,7 @@ def main():
             heights.update(canteen.build(M, C_b, building, b, mz))
         elif bid == 'nandamen':
             pass                                         # south.build_static
+    teach_old.INTERIOR = o['interior']
     teach_old.build(M, C_t)
     plaza.build(M, C_p)
     plaza.gate_back(M, C_gate)
@@ -518,6 +521,11 @@ def main():
     F = plaza.D['fence']
     terrain.walls(C_env, SITE['boundary'], [F['north'], F.get('south', F['north'])] + F['west'])
     south.build_low(M, C_so, SITE, -terrain.T['drop'])
+    if o['interior']:
+        teach_old.east_entry(C_t, terrain.height)        # the east door's steps (built on the ground there)
+    if o['interior']:
+        import teach_in
+        teach_in.build(M, collection('teach_in'))
     daylight(sun_elev=48, sun_az=-35, sun_strength=9.0, sky_strength=0.25)
     setup_cycles(samples=o['samples'], exposure=-0.4)
     tc = TRACK['centre']
@@ -564,16 +572,33 @@ def main():
         'x_stone': (camera('cam_x_stone', (-34.5, 252.0, -0.9), (-33.0, 241.0, -1.4), 26), (1000, 750)),
         'x_air': (camera('cam_x_air', (-80.0, 300.0, 70.0), (10.0, 190.0, 0.0), 30), (1600, 1000)),
     }
+    if o['interior']:                        # 教学楼 interior, matching refs/teach_in/* (wide like the vlogs)
+        z1, z2 = teach_old.zf(0), teach_old.zf(1)
+        cams.update({
+            'i_back': (camera('cam_i_back', (39.3, 105.3, z2 + 1.55), (31.5, 108.9, z2 + 1.6), 16), (1280, 720)),
+            'i_front': (camera('cam_i_front', (34.6, 106.0, z2 + 1.25), (40.0, 108.0, z2 + 2.0), 18), (1280, 720)),
+            'i_desks': (camera('cam_i_desks', (38.9, 104.8, z2 + 1.7), (33.0, 110.3, z2 + 0.5), 14), (1280, 720)),
+            'i_corr': (camera('cam_i_corr', (45.0, 102.45, z2 + 1.5), (20.0, 102.45, z2 + 1.35), 16), (1280, 720)),
+            'i_atrium': (camera('cam_i_atrium', (49.12, 93.2, z1 + 1.55), (49.12, 112.0, z1 + 3.4), 14), (1280, 720)),
+            'i_entry': (camera('cam_i_entry', (51.0, 104.0, z1 + 1.5), (48.6, 92.0, z1 + 4.2), 14), (1280, 720)),
+            'i_rear': (camera('cam_i_rear', (53.6, 103.2, z1 + 1.6), (47.0, 112.0, z1 + 1.4), 16), (1280, 720)),
+            'i_stair': (camera('cam_i_stair', (41.9, 100.1, z2 + 1.6), (42.9, 93.0, z2 + 3.0), 14), (1280, 720)),
+            'i_down': (camera('cam_i_down', (49.12, 100.45, teach_old.zf(4) + 1.75), (49.12, 92.5, z1), 14), (1280, 720)),
+            'i_up': (camera('cam_i_up', (49.12, 100.7, 18.45 + 1.6), (49.12, 89.0, 17.0), 14), (1280, 720)),
+        })
     # faces in the same plane flicker in the web (z-fighting; Blender renders them fine): pull the smaller
     # of each overlapping pair out by 3 mm (owner 2026-12-17: walls, the library portal, the gate flickered)
     sys.path.insert(0, os.path.join(ROOT, 'blender', 'tools'))
     import zfight
+    bpy.context.view_layer.update()          # objects placed by location (doors on their hinges, terrain moves)
     zfight.separate([ob for ob in bpy.context.scene.objects
                      if ob.type == 'MESH' and not ob.name.startswith('tree_')])
     print(f'[campus] built in {time.time() - t0:.1f}s')
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'campus.blend'))
     sc = bpy.context.scene
     for name in o['cams'].split(','):
+        if name not in cams:                 # '--cams none': build only
+            continue
         cam, (rx, ry) = cams[name]
         sc.camera = cam
         sc.render.resolution_x, sc.render.resolution_y = rx, ry

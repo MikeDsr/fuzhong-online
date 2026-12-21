@@ -42,7 +42,10 @@ from cbuild import MB, mat, text_obj
 
 # ------------------------------------------------------------------ dimensions
 FH = 3.6                 # storey height
-Z0 = 0.45                # ground-floor level (the building sits on a plinth, steps up to it)
+Z0 = 1.50                # ground-floor level (the building sits on a plinth, steps up to it). Owner 2026-12-20:
+                         # well above the ground outside (was 0.45): the east door's long flight; the porches and
+                         # the steps front and back rise with it
+DZ = Z0 - 0.45           # how much the heights below that were measured at Z0 = 0.45 have gone up
 CX, R = 49.12, 5.12      # glass bay (front): axis x and radius (plan semicircle)
 CY_F, CY_R = 91.7, 112.2 # front and rear bay axes (on the centre-block walls)
 PAR = 1.1                # parapet height above the roof slab
@@ -52,31 +55,36 @@ MOTTO_FONT = 'C:/Windows/Fonts/STXINGKA.TTF'   # 华文行楷: closest installed
 BADGE_IMG = 'refs/school_logo/badge_raw.jpg'
 
 # glass bays
-GLASS_TOP = 20.85        # glass curtain from the porch band up to here, then a white band to the parapet
+GLASS_TOP = 20.85 + DZ        # glass curtain from the porch band up to here, then a white band to the parapet
 # dome on the centre block roof (drone shots: 4.5 m behind the front wall)
 DOME_Y = 96.5
-DRUM_R, DRUM_TOP = 4.75, 24.3     # red brick drum
-FLANGE_R, FLANGE_TOP = 5.3, 24.75 # white flange
+DRUM_R, DRUM_TOP = 4.75, 24.3 + DZ     # red brick drum
+FLANGE_R, FLANGE_TOP = 5.3, 24.75 + DZ # white flange
 DOME_R = 4.6
 SHUTTER_AZ = math.radians(-45)    # observatory slit (drone shots: toward the front-west)
 
 # entrance porch: a curved white band (the motto) on columns, concentric with the bay
 PORCH_R = 7.7
-PORCH_Z = (3.95, 5.55)   # soffit, top of the band
-FAN_R0, FAN_STEP, FAN_N, FAN_RISE = 8.1, 0.75, 5, Z0 / 5   # fan of shallow steps down to the plaza
+PORCH_Z = (3.95 + DZ, 5.55 + DZ)   # soffit, top of the band
+FAN_N = max(5, round(Z0 / 0.15))                          # fan of shallow steps down to the plaza (5 at the old
+FAN_R0, FAN_STEP, FAN_RISE = 8.1, 3.75 / FAN_N, Z0 / FAN_N  # Z0; the same outer edge, layout_plaza FAN_R)
 # rear (south) bay, owner photos 2026-12-16 + topdown_full.jpg. The canopy is a flatter curve than the
 # front porch, nearly as wide as the centre block (south drone still): a circle centred RC_E behind the
 # wall, so it meets the wall at +-8.5 m and stands out 7.0 m.
 RB_R = 4.85              # dark glass half-cylinder (topdown ~4.6, the south drone still ~5.0)
-RB_TOP = 19.25           # glass top; its white coping is level with the wings' (photo)
+RB_TOP = 19.25 + DZ           # glass top; its white coping is level with the wings' (photo)
 RB_LAND, RB_LAND_W = 6.85, 2.9    # dark landing-window columns either side (centre offset, width)
 RC_R, RC_E = 8.66, 1.66  # canopy circle radius, centre this far behind the wall line
-RC_DECK = 5.35           # canopy roof deck (the stone band stands up round it: white rims from above)
+RC_DECK = 5.35 + DZ           # canopy roof deck (the stone band stands up round it: white rims from above)
 RF_R0, RF_STEP, RF_N = 9.0, 0.6, 9     # rear steps: concentric with the canopy, 9 x 4.5 cm down to the yard
 RF_RISE = (Z0 - 0.045) / RF_N
 # 和平门路 passes under the 4F wing (owner: the road goes through, the building above spans it like a
 # corridor). x range = the road north and south of it; clear height GUESS (no photo of the passage).
 PASSAGE = (88.5, 99.0)   # owner: wider again (10.5 m)
+# Set by build_campus.py --interior (blender/campus/teach_in.py): the centre block's front wall gets an
+# opening behind the glass bay over its whole height, so the full-height atrium sees the bay from inside
+# (vlog2 t120, refs/teach_in/owner/). The opening is behind the opaque bay glass: the outside looks the same.
+INTERIOR = False
 PASS_H = Z0 + 2 * FH - 0.3  # owner: ground and first floor both open: soffit 7.35 m, just under the 2F band
 
 
@@ -86,6 +94,10 @@ def zf(k):
 
 
 # id, x0, x1, y0, y1, floors, tag.  Tags pick the façade pattern (see style_holes).
+# the narrow stair tower at the east end: widened (owner 2026-12-20, from x 10.8-12.7, y 96.4-100.5); its south
+# face is in line with the corridor's north wall inside (its inner face, teach_in)
+EST = (10.20, 12.70, 96.0, 100.85)
+EDOOR_Y = (101.85, 103.05)    # the east door (y), in the end block's east face, on the 1F corridor's axis
 BOXES = [
     # old_teach6, symmetric about x = CX
     ('tower_e', 15.05, 22.70, 86.6, 104.0, 6, 'tower'),
@@ -94,7 +106,7 @@ BOXES = [
     ('mid_w', 58.14, 75.54, 92.0, 111.9, 5, 'mid'),
     ('core', 40.10, 58.14, 91.7, 112.2, 6, 'core'),          # square centre block, glass bays front+back
     ('end_e', 12.70, 15.05, 96.3, 104.0, 6, 'end'),
-    ('estair', 10.80, 12.70, 96.4, 100.5, 6, 'estair'),
+    ('estair', *EST, 6, 'estair'),
     ('wing_e', 12.70, 22.70, 104.0, 111.9, 5, 'wing'),       # plan "5F"; the badge wall
     ('end_w', 83.19, 85.50, 96.3, 111.9, 6, 'end'),
     # old_teach4 (教学楼 4F)
@@ -104,15 +116,15 @@ BOXES = [
 ROOF_MAT = {'mid': 4, 'core': 4, 'o4': 5, 'o4end': 5}     # walls MB indices: 1 concrete, 4 tiles, 5 teal
 DOTS = {'tower', 'core', 'mid', 'end', 'estair', 'wing'}  # row of small white squares under the coping
 RAILING = {'mid', 'core'}                                 # steel railing on top of the parapet (photos)
-DOWNPIPES = [(31.35, 91.88, 0.0, 19.4), (66.89, 91.88, 0.0, 19.4),   # mid-front (aerial photo)
-             (10.68, 100.2, 0.0, 23.0), (14.93, 93.0, 0.0, 23.0),    # east end (track photo)
-             (25.6, 112.02, 0.0, 19.4), (31.35, 112.02, 0.0, 19.4), (37.2, 112.02, 0.0, 19.4),
-             (61.0, 112.02, 0.0, 19.4), (66.89, 112.02, 0.0, 19.4), (72.7, 112.02, 0.0, 19.4)]
-ROOF_BOXES = [   # small rooftop structures: x0, x1, y0, y1, z0, z1 (photos: white vent stacks, units)
-    (13.3, 14.4, 97.6, 98.7, 22.05, 24.1), (11.4, 12.4, 101.3, 102.3, 22.05, 23.7),
-    (16.5, 18.0, 88.5, 89.6, 22.05, 23.0), (19.5, 21.3, 99.5, 100.6, 22.05, 22.9),
-    (77.5, 79.0, 88.5, 89.6, 22.05, 23.0), (80.0, 81.8, 105.0, 106.2, 22.05, 22.9),
-]
+DOWNPIPES = [(x, y, z0, z1 + DZ) for x, y, z0, z1 in [
+    (31.35, 91.88, 0.0, 19.4), (66.89, 91.88, 0.0, 19.4),   # mid-front (aerial photo)
+    (EST[0] - 0.12, EST[3] - 0.25, 0.0, 23.0), (14.93, 93.0, 0.0, 23.0),    # east end (track photo)
+    (25.6, 112.02, 0.0, 19.4), (31.35, 112.02, 0.0, 19.4), (37.2, 112.02, 0.0, 19.4),
+    (61.0, 112.02, 0.0, 19.4), (66.89, 112.02, 0.0, 19.4), (72.7, 112.02, 0.0, 19.4)]]
+ROOF_BOXES = [(x0, x1, y0, y1, z0 + DZ, z1 + DZ) for x0, x1, y0, y1, z0, z1 in [   # small rooftop structures
+    (13.3, 14.4, 97.6, 98.7, 22.05, 24.1), (11.4, 12.4, 101.3, 102.3, 22.05, 23.7),   # (photos: white vent
+    (16.5, 18.0, 88.5, 89.6, 22.05, 23.0), (19.5, 21.3, 99.5, 100.6, 22.05, 22.9),    # stacks, units)
+    (77.5, 79.0, 88.5, 89.6, 22.05, 23.0), (80.0, 81.8, 105.0, 106.2, 22.05, 22.9)]]
 rng = random.Random(7)
 
 
@@ -377,6 +389,8 @@ def style_holes(b, s, a0, a1, z0):
     elif t == 'core' and s in 'NS':               # glass bay in the middle, landing windows either side
         d0, d1 = sorted((a_x(s, CX - R), a_x(s, CX + R)))
         out.append(hole(d0, d1, Z0, PORCH_Z[0], d=0.15, kind='door', sill=False))
+        if INTERIOR and s == 'N':
+            out.append(hole(d0, d1, PORCH_Z[1], GLASS_TOP, d=0.0, kind='void', sill=False, transom=False))
         for sg in (-1, 1):
             c = a_x(s, CX + sg * (R + 1.95))
             for k in range(nf):
@@ -388,6 +402,10 @@ def style_holes(b, s, a0, a1, z0):
         if s == 'E':                              # painted satellite + stars (rear photo)
             extra.append(('mural', a_y(s, 102.5)))
     elif t == 'end' and s == 'E' and W > 3.0:     # recessed balconies + a slit window column (track photo)
+        if INTERIOR and 0 in fl:                  # the small door at the east end of the 1F corridor (owner
+            # 2026-12-20: up the steps outside from the south, left in through it; teach_in: the leaf)
+            out.append(hole(a_y(s, EDOOR_Y[1]), a_y(s, EDOOR_Y[0]), Z0, Z0 + 2.1, d=0.4, kind='door', sill=False,
+                            transom=False))
         for k in fl:
             out.append(hole(a_y(s, 101.45), a_y(s, 100.85), zf(k) + 1.0, zf(k) + 2.4, ndiv=1, transom=False))
             if k >= 1:
@@ -521,13 +539,13 @@ def band(mb, F, a0, a1, zb0, zb1, holes, proud, mat, ext=0.035):
 
 def loggia(walls, gl, fr, F, la0, la1, arches):
     """Covered walkway behind the ground-floor arches."""
-    Tp, L, zc = 0.5, 2.6, 3.95
+    Tp, L, zc = 0.5, 2.6, Z0 + 3.5
     surface(walls, F, la0, la1, Z0, zc, [dict(h, z1=h['z1']) for h in arches], 0, d=Tp, nrm=-F.n)
     face_n(walls, [F.P(la0, zc, Tp), F.P(la1, zc, Tp), F.P(la1, zc, L), F.P(la0, zc, L)], -Z, 2)
     face_n(walls, [F.P(la0, Z0, Tp), F.P(la1, Z0, Tp), F.P(la1, Z0, L), F.P(la0, Z0, L)], Z, 3)
     for a, nrm in ((la0, F.u), (la1, -F.u)):
         face_n(walls, [F.P(a, Z0, Tp), F.P(a, zc, Tp), F.P(a, zc, L), F.P(a, Z0, L)], nrm, 2)
-    zg = 3.3
+    zg = Z0 + 2.85
     face_n(walls, [F.P(la0, zg, L), F.P(la1, zg, L), F.P(la1, zc, L), F.P(la0, zc, L)], F.n, 2)
     face_n(gl, [F.P(la0, Z0, L), F.P(la1, Z0, L), F.P(la1, zg, L), F.P(la0, zg, L)], F.n, 0)
     n = max(1, round((la1 - la0) / 1.45))
@@ -596,7 +614,7 @@ def ac_unit(det, F, a, z):
 def mural(det, F, a):
     """Satellite with two panels and a dish, and four yellow stars, painted/relief on the 6th storey.
     Shape from the rear photo; exact outlines are a GUESS."""
-    zc = 20.3
+    zc = 20.3 + DZ
     box(det, F.P(a - 0.35, zc - 0.3, -0.12), F.P(a + 0.35, zc + 0.3, 0.0), 3)          # body
     for sg in (-1, 1):
         box(det, F.P(a + sg * 0.35, zc - 0.03, -0.06), F.P(a + sg * 0.5, zc + 0.03, 0.0), 3)
@@ -650,6 +668,8 @@ def build(M, C):
                     if k == 'passage':
                         if s == 'N':
                             passage(walls, trim, F, q)
+                        continue
+                    if k == 'void':                       # interior opening (INTERIOR): faces in teach_in.py
                         continue
                     reveals(walls, F, q, 0, 3 if k in ('arch', 'door') else 2 if k == 'balcony' else 0)
                     if k == 'arch':
@@ -771,19 +791,10 @@ def bay(T, C, walls, trim, fr, cy, front):
     # GUESS: leaf count, frame colour and handle shape (no close photo yet)
     x0, x1 = CX - R, CX + R
     y = cy - out * 0.15
-    d = MB(f'teach_door_glass_{sfx}', [T['glass']], C)
-    face_n(d, [(x0, y, Z0), (x1, y, Z0), (x1, y, zs), (x0, y, zs)], Vector((0, out, 0)), 0)
-    d.finish(recalc=False)
-    N = 8
-    w = (x1 - x0) / N
-    yo, yi = sorted((y + out * 0.1, y - out * 0.02))
-    for zz in (Z0, Z0 + 2.7, zs - 0.1):                     # rails (bottom, door head, top)
-        fr.box(x0, yo, zz, x1, yi, zz + 0.1, 2)
-    for i in range(N + 1):                                    # stiles
-        fr.box(x0 + i * w - 0.06, yo, Z0, x0 + i * w + 0.06, yi, zs, 2)
-    for i in range(N):                                        # pull handles at the meeting stiles
-        xh = x0 + (i + 1) * w - 0.14 if i % 2 == 0 else x0 + i * w + 0.14
-        fr.cyl((xh, y + out * 0.16, Z0 + 0.8), (xh, y + out * 0.16, Z0 + 1.9), 0.02, mat=2, seg=8)
+    if INTERIOR:
+        door_wall_open(T, C, fr, x0, x1, y, out, zs, 2, sfx)
+    else:
+        door_wall_fixed(T, C, fr, x0, x1, y, out, zs, 2, sfx)
     if front:                                                 # 勤慎诚勇, left to right from the plaza
         step = 1.75 / PORCH_R
         for i, ch in enumerate(MOTTO):
@@ -792,6 +803,64 @@ def bay(T, C, walls, trim, fr, cy, front):
                      (CX + PORCH_R * math.cos(a), cy + PORCH_R * math.sin(a), (zs + zt) / 2 - 0.05),
                      (math.pi / 2, 0, a - math.radians(270)), T['gold'], C, extrude=0.025)
 
+
+def door_wall_fixed(T, C, fr, x0, x1, y, out, zs, fm, sfx):
+    """Flat glass door wall: one glass plane, rails, stiles, pull handles (no interior: it does not open)."""
+    d = MB(f'teach_door_glass_{sfx}', [T['glass']], C)
+    face_n(d, [(x0, y, Z0), (x1, y, Z0), (x1, y, zs), (x0, y, zs)], Vector((0, out, 0)), 0)
+    d.finish(recalc=False)
+    N = 8
+    w = (x1 - x0) / N
+    yo, yi = sorted((y + out * 0.1, y - out * 0.02))
+    for zz in (Z0, Z0 + 2.7, zs - 0.1):                     # rails (bottom, door head, top)
+        fr.box(x0, yo, zz, x1, yi, zz + 0.1, fm)
+    for i in range(N + 1):                                    # stiles
+        fr.box(x0 + i * w - 0.06, yo, Z0, x0 + i * w + 0.06, yi, zs, fm)
+    for i in range(N):                                        # pull handles at the meeting stiles
+        xh = x0 + (i + 1) * w - 0.14 if i % 2 == 0 else x0 + i * w + 0.14
+        fr.cyl((xh, y + out * 0.16, Z0 + 0.8), (xh, y + out * 0.16, Z0 + 1.9), 0.02, mat=2, seg=8)
+
+
+def door_wall_open(T, C, fr, x0, x1, y, out, zs, fm, sfx):
+    """INTERIOR: the same door wall, but its middle two leaves are doors (door_ objects hinged on their outer
+    edges, opening inward), so the building can be entered. Closed, it looks as before."""
+    N = 8
+    w = (x1 - x0) / N
+    yo, yi = sorted((y + out * 0.1, y - out * 0.02))
+    da, db = x0 + 3 * w, x0 + 5 * w
+    n = Vector((0, out, 0))
+    d = MB(f'teach_door_glass_{sfx}', [T['glass']], C)
+    for a, b, z0 in ((x0, da, Z0), (db, x1, Z0), (da, db, Z0 + 2.7)):
+        face_n(d, [(a, y, z0), (b, y, z0), (b, y, zs), (a, y, zs)], n, 0)
+    d.finish(recalc=False)
+    for zz in (Z0 + 2.7, zs - 0.1):                         # rails (door head, top)
+        fr.box(x0, yo, zz, x1, yi, zz + 0.1, fm)
+    for a, b in ((x0, da), (db, x1)):                       # bottom rail beside the doors
+        fr.box(a, yo, Z0, b, yi, Z0 + 0.1, fm)
+    for i in range(N + 1):                                    # stiles (the middle one is on the leaves)
+        if i != 4:
+            fr.box(x0 + i * w - 0.06, yo, Z0, x0 + i * w + 0.06, yi, zs, fm)
+    for i in range(N):                                        # pull handles of the fixed leaves
+        if i in (3, 4):
+            continue
+        xh = x0 + (i + 1) * w - 0.14 if i % 2 == 0 else x0 + i * w + 0.14
+        fr.cyl((xh, y + out * 0.16, Z0 + 0.8), (xh, y + out * 0.16, Z0 + 1.9), 0.02, mat=2, seg=8)
+    mats = [T['glass'], fr.mats[fm], fr.mats[2]]
+    for i, (h, sg) in enumerate(((da, 1), (db, -1))):
+        a, b = sorted((h + sg * 0.06, CX - sg * 0.003))
+        m = MB(f'door_teach_{sfx}_{i}', mats, C)
+        face_n(m, [(a, y, Z0 + 0.1), (b, y, Z0 + 0.1), (b, y, Z0 + 2.62), (a, y, Z0 + 2.62)], n, 0)
+        m.box(a, yo, Z0, b, yi, Z0 + 0.1, 1)                  # bottom rail
+        m.box(a, yo, Z0 + 2.62, b, yi, Z0 + 2.7, 1)           # top rail
+        m.box(CX - sg * 0.063, yo, Z0, CX - sg * 0.003, yi, Z0 + 2.7, 1)   # meeting stile
+        xh = CX - sg * 0.14
+        for yy in (y + out * 0.16, y - out * 0.14):           # pull handles, both faces
+            m.cyl((xh, yy, Z0 + 0.8), (xh, yy, Z0 + 1.9), 0.02, mat=2, seg=8)
+        ob = m.finish(recalc=False)
+        hinge = Vector((h, y, Z0))
+        ob.data.transform(Matrix.Translation(-hinge))
+        ob.location = hinge
+        ob['door_swing'] = 90.0 * sg * -out                   # inward
 
 def _rc(phi):
     """Distance from the rear bay axis (CX, CY_R) to the canopy edge in plan direction phi
@@ -921,19 +990,22 @@ def rear_bay(T, C, walls, trim, fr):
     # the flat glass door wall under the canopy (photo: dark frames, two tiers of panes)
     x0, x1 = CX - RB_R, CX + RB_R
     y = CY_R - 0.15
-    d = MB('teach_door_glass_r', [T['glass']], C)
-    face_n(d, [(x0, y, Z0), (x1, y, Z0), (x1, y, zs), (x0, y, zs)], Vector((0, 1, 0)), 0)
-    d.finish(recalc=False)
-    n = 8
-    w = (x1 - x0) / n
-    yo, yi = y - 0.02, y + 0.1
-    for zz in (Z0, Z0 + 2.7, zs - 0.1):                     # rails (bottom, door head, top)
-        fr.box(x0, yo, zz, x1, yi, zz + 0.1, 4)
-    for i in range(n + 1):                                    # stiles
-        fr.box(x0 + i * w - 0.06, yo, Z0, x0 + i * w + 0.06, yi, zs, 4)
-    for i in range(n):                                        # pull handles at the meeting stiles
-        xh = x0 + (i + 1) * w - 0.14 if i % 2 == 0 else x0 + i * w + 0.14
-        fr.cyl((xh, y + 0.16, Z0 + 0.8), (xh, y + 0.16, Z0 + 1.9), 0.02, mat=2, seg=8)
+    if INTERIOR:
+        door_wall_open(T, C, fr, x0, x1, y, 1, zs, 4, 'r')
+    else:
+        d = MB('teach_door_glass_r', [T['glass']], C)
+        face_n(d, [(x0, y, Z0), (x1, y, Z0), (x1, y, zs), (x0, y, zs)], Vector((0, 1, 0)), 0)
+        d.finish(recalc=False)
+        n = 8
+        w = (x1 - x0) / n
+        yo, yi = y - 0.02, y + 0.1
+        for zz in (Z0, Z0 + 2.7, zs - 0.1):                     # rails (bottom, door head, top)
+            fr.box(x0, yo, zz, x1, yi, zz + 0.1, 4)
+        for i in range(n + 1):                                    # stiles
+            fr.box(x0 + i * w - 0.06, yo, Z0, x0 + i * w + 0.06, yi, zs, 4)
+        for i in range(n):                                        # pull handles at the meeting stiles
+            xh = x0 + (i + 1) * w - 0.14 if i % 2 == 0 else x0 + i * w + 0.14
+            fr.cyl((xh, y + 0.16, Z0 + 0.8), (xh, y + 0.16, Z0 + 1.9), 0.02, mat=2, seg=8)
 
 
 def dome(T, C, walls, trim):
@@ -973,9 +1045,80 @@ def dome(T, C, walls, trim):
     d.finish(recalc=False)
 
 
+def east_entry(C, height):
+    """The steps up to the small east door (owner photos 2026-12-20): from the south, up along the wall, to a
+    landing in front of the door, which is in the end block's east face just south of the stair tower. The ground
+    floor is well above the street (Z0, owner): ten risers (the photo shows a few more). The open side has a low wall of light grey block tiles stepping down with the flight, a red tile
+    coping and a stainless railing; the building's base at the east end is the same grey tile (photos)
+    (owner: no street lamp). Built after the terrain (absolute heights).
+    GUESS: widths, the railing's pattern, how high the tiles go."""
+    import plaza
+    tile = plaza.detail_mat('tile_block')
+    red = mat('teach_steps_red', (0.20, 0.085, 0.07), rough=0.55, var=0.25, var_scale=3, dark=0.85)
+    cop = mat('teach_coping_red', (0.30, 0.085, 0.055), rough=0.5)
+    steel = mat('teach_rail_steel', (0.72, 0.73, 0.74), rough=0.25, metal=1.0)
+    mb = MB('teach_east_steps', [tile, red, cop, steel], C)
+    x1 = 12.70                                     # the wall
+    x0 = x1 - 1.55                                 # the open side of the landing and the flight
+    y0, y1 = EST[3], EDOOR_Y[1] + 0.7              # landing: from the stair tower to past the door
+    zs = height(x0 - 1.0, y1 + 2.5)                # the street at the foot
+    n = max(2, round((Z0 - zs) / 0.15))
+    rise, tread = (Z0 - zs) / n, 0.30
+    ye = y1 + (n - 1) * tread                      # the foot
+    zb = zs - 0.3
+    mb.box(x0, y0, zb, x1, y1, Z0 - 0.02, 0)                                  # landing, clad
+    mb.box(x0, y0, Z0 - 0.02, x1, y1, Z0, 1)                                  # its stone top
+    for i in range(1, n):                                                     # the flight, down to the south
+        mb.box(x0, y1 + (i - 1) * tread, zb, x1, y1 + i * tread, Z0 - i * rise, 1)
+    # low wall along the open side, stepping down with the flight; red tile coping
+    w0 = x0 - 0.24
+    segs = [(y0, y1, Z0)] + [(y1 + (i - 1) * tread, y1 + i * tread, Z0 - i * rise) for i in range(1, n)]
+    for a, b, walk in segs:
+        top = walk + 0.55
+        mb.box(w0, a, zb, x0, b, top, 0)
+        mb.box(w0 - 0.02, a, top, x0 + 0.02, b, top + 0.04, 2)
+    # stainless railing on the wall: over the landing (bars), then down the flight
+    xr = (w0 + x0) / 2
+    zr = 0.95
+    pts = [(y0 + 0.08, Z0), (y1, Z0), (ye - 0.1, Z0 - (n - 1) * rise)]
+    for y, z in pts:
+        mb.cyl((xr, y, z + 0.59), (xr, y, z + zr), 0.022, mat=3, seg=10)
+    for (ya, za), (yb, zb_) in zip(pts, pts[1:]):
+        mb.cyl((xr, ya, za + zr), (xr, yb, zb_ + zr), 0.025, mat=3, seg=10)
+        mb.cyl((xr, ya, za + 0.62), (xr, yb, zb_ + 0.62), 0.012, mat=3, seg=8)
+    yb_ = y0 + 0.2
+    while yb_ < y1 - 0.1:                                                     # bars over the landing (photo)
+        mb.cyl((xr, yb_, Z0 + 0.59), (xr, yb_, Z0 + zr), 0.008, mat=3, seg=6)
+        yb_ += 0.12
+    for i in range(1, n - 1, 2):                                              # posts down the flight
+        y = y1 + (i - 0.5) * tread
+        z = Z0 - i * rise
+        mb.cyl((xr, y, z + 0.59), (xr, y, z + zr - 0.03 * 0), 0.016, mat=3, seg=8)
+    # the building's base at the east end: grey block tiles up to the ground floor's sill band (photos), not behind
+    # the landing: [(a, b, outward normal)]
+    tz = Z0 + 0.72
+    faces = [((EST[0], EST[2]), (EST[0], EST[3]), (-1, 0)), ((EST[0], EST[3]), (x0, EST[3]), (0, 1)),
+             ((x1, y1), (x1, 111.9), (-1, 0)), ((EST[0], EST[2]), (12.70, EST[2]), (0, -1))]
+    for (ax, ay), (bx, by), (nx, ny) in faces:
+        o = Vector((nx, ny, 0)) * 0.05
+        za_, zb2 = height(ax + nx * 0.2, ay + ny * 0.2) - 0.1, height(bx + nx * 0.2, by + ny * 0.2) - 0.1
+        V = [Vector((ax, ay, za_)) + o, Vector((bx, by, zb2)) + o, Vector((bx, by, tz)) + o, Vector((ax, ay, tz)) + o]
+        if (V[1] - V[0]).cross(V[2] - V[0]).dot(Vector((nx, ny, 0))) < 0:
+            V = [V[1], V[0], V[3], V[2]]
+        f = mb.bm.faces.new([mb.bm.verts.new(v) for v in V])
+        f.material_index = 0
+        top = [Vector((ax, ay, tz)), Vector((bx, by, tz)), Vector((bx, by, tz)) + o, Vector((ax, ay, tz)) + o]
+        if (top[1] - top[0]).cross(top[2] - top[0]).z < 0:
+            top.reverse()
+        f = mb.bm.faces.new([mb.bm.verts.new(v) for v in top])
+        f.material_index = 0
+    plaza.detail_uv(mb)
+    mb.finish(recalc=False)
+
+
 def badge(T, C, trim):
     """School badge on the east wall of the 5F wing (track photo), image from refs/school_logo."""
-    x, yc, zc, rb = 12.70, 109.1, 16.6, 1.3
+    x, yc, zc, rb = 12.70, 109.1, 16.6 + DZ, 1.3
     trim.cyl((x, yc, zc), (x - 0.03, yc, zc), rb + 0.09, mat=0, seg=48)
     bm = bmesh.new()
     uv = bm.loops.layers.uv.new('UVMap')

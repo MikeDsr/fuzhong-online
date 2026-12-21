@@ -3,6 +3,7 @@ import { HAIR_COLORS } from '../profile';
 import { gait, newJoints, strideRate, type Joints } from '../gait';
 import { Brain, makePeople, type Person, type State } from './brain';
 import { parts, npcMaterial, type PartSet } from './body';
+import { FIG_SCALE } from '../avatar';
 import { hash, nowT } from './clock';
 import { BALL_R, HOOP, PONG, basketball, badminton, makeBall, makePaddle, makePongBall, makeRacket, makeShuttle, pingpong, type Play } from './games';
 import { BLOCKED_LINE, GUARD_LINES, STUDENT_LINES, TEACHER_LINES } from './lines';
@@ -51,6 +52,7 @@ class Slot {
   }
   flush() {
     this.mesh.count = this.n;
+    this.mesh.visible = this.n > 0;      // (an empty part is skipped altogether, not set up for 0 instances)
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     this.n = 0;
@@ -265,7 +267,7 @@ export class Crowd {
     const k = Math.min(1, dt * 14);
     const j = f.j;
     for (const key of ['hipL', 'hipR', 'kneeL', 'kneeR', 'shL', 'shR', 'elL', 'elR', 'bob', 'lean'] as const) j[key] += (J[key] - j[key]) * k;
-    const sc = p.scale;
+    const sc = p.scale * FIG_SCALE;
     this.q.setFromEuler(this.e.set(-j.lean, f.yaw, 0, 'YXZ'));
     this.root.compose(this.v.set(x, y + j.bob + jump, z), this.q, this.s.set(sc, sc, sc));
     const put = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color) => this.slots.get(g)!.put(m, c);
@@ -343,7 +345,7 @@ export class Crowd {
     const b = this.bubble;
     if (!b) return;
     if (now > b.until || !b.fig.visible) { b.el.remove(); this.bubble = null; return; }
-    this.v.set(b.fig.x, b.fig.y + 2.05 * b.fig.p.scale, b.fig.z).project(camera);
+    this.v.set(b.fig.x, b.fig.y + 2.05 * b.fig.p.scale * FIG_SCALE, b.fig.z).project(camera);
     b.el.style.display = this.v.z > 1 ? 'none' : '';
     b.el.style.transform = `translate(-50%, -100%) translate(${(this.v.x * 0.5 + 0.5) * innerWidth}px, ${(-this.v.y * 0.5 + 0.5) * innerHeight}px)`;
     b.el.style.opacity = String(Math.min(1, (b.until - now) / 400));

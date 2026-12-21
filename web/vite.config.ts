@@ -53,7 +53,24 @@ function assetManifest(): Plugin {
     const sceneOf = { high: `${dir}/scene.glb`, mid: `${dir}/scene.glb`, low: lowScene ?? `${dir}/scene.glb` };
     const tierFiles = Object.fromEntries(Object.entries(sceneOf).map(([t, sc]) =>
       [t, all.filter((f) => f === sc || (f !== `${dir}/scene.glb` && f !== lowScene))]));
-    return JSON.stringify({ scene, files, scenes: sceneOf, tiers: tierFiles }, null, 1);
+    // later: parts loaded after the start (the 教学楼 interior: src/main.ts), with hashes
+    // so the service worker keeps them, but not in any tier's start-up list
+    const later: Record<string, { size: number; hash: string }> = {};
+    const addLater = (rel: string) => {
+      const p = path.join(pub, rel);
+      if (!fs.existsSync(p)) return;
+      const buf = fs.readFileSync(p);
+      later[rel] = { size: buf.length, hash: createHash('sha1').update(buf).digest('hex').slice(0, 10) };
+    };
+    // the 教学楼 interior and its classrooms' furniture (assets/teach_cls)
+    for (const part of ['teach_in', 'teach_cls']) {
+      if (scene !== 'campus' || !fs.existsSync(path.join(pub, `assets/${part}/scene.glb`))) continue;
+      addLater(`assets/${part}/scene.glb`);
+      addLater(`assets/${part}/bake.json`);
+      const m = json(`assets/${part}/bake.json`) ?? {};
+      for (const f of new Set(Object.values((m.lightMaps ?? {}) as Record<string, string>))) addLater(`assets/${part}/${f}`);
+    }
+    return JSON.stringify({ scene, files, scenes: sceneOf, tiers: tierFiles, later }, null, 1);
   };
   return {
     name: 'asset-manifest',

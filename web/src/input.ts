@@ -27,17 +27,20 @@ export class Input {
   private lookTouch = { id: -1, x: 0, y: 0 };
   enabled = false;
   onPause: () => void = () => {};
+  /** Keys go here first while it is set (the piano): true = taken, the game does not see it. */
+  capture: ((e: KeyboardEvent, down: boolean) => boolean) | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     addEventListener('keydown', (e) => {
       if (!this.enabled) return;
+      if (this.capture?.(e, true)) return;
       this.keys.add(e.code);
       if (e.code === 'Space') { this.jump = true; e.preventDefault(); }
       if (e.code === 'KeyE') this.use = true;
       if (e.code === 'KeyV') this.toggleView = true;
       if (e.code === 'KeyQ') this.quit = true;
     });
-    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('keyup', (e) => { this.keys.delete(e.code); this.capture?.(e, false); });
     addEventListener('blur', () => this.keys.clear());
     document.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement !== canvas) return;
@@ -56,6 +59,8 @@ export class Input {
     });
     if (isTouch) this.setupTouch();
   }
+
+  clearKeys() { this.keys.clear(); }
 
   lock() {
     if (!isTouch) this.canvas.requestPointerLock?.();

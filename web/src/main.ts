@@ -8,12 +8,17 @@ import { Grass } from './grass';
 import { Downloads, registerServiceWorker } from './loader';
 import { loadProfile, saveProfile } from './profile';
 import { Adaptive, TIER_NAME, TierWatch, chooseTier, probeGpu, tierCfg } from './tier';
+import { FloorReflection } from './reflect';
+import { LocalAccounts } from './account';
 import { Panel } from './panel';
 import { Nav } from './npc/nav';
 import { Crowd } from './npc/crowd';
 import { Hoops } from './mini/hoops';
 import { Rally } from './mini/rally';
 import { Pong } from './mini/pong';
+import { Piano } from './piano';
+import { Perf } from './perf';
+import type { Seat } from './world';
 import type { MeetHooks } from './mini/common';
 import { EVENTS, LocalBoard, addMeet, boardEntry, eventPoints, fmt, loadGrowth, type EventKey, type MeetRecord } from './growth';
 
@@ -66,6 +71,7 @@ addEventListener('resize', () => {
 });
 
 const world = new World(renderer);
+const perf = new Perf(renderer);           // ?perf=1: frame costs (src/perf.ts)
 const input = new Input(canvas);
 
 // Spawn on the street in front of the main gate, facing it.
@@ -75,6 +81,28 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && input.enabled) minimap.toggle();
 });
 const player = new Player(world.scene, new THREE.Vector3(-1.2, 0.2, 11), 0, profile.look);
+
+// ---- the grand piano in the rear lobby (piano.ts): sit on its bench and play; the mouse is let go so the
+// keys on screen can be clicked, the keyboard plays, Space / Esc / 起身 gets up
+const piano = new Piano($('piano'));
+let skipPause = false;
+input.capture = (e, down) => piano.key(e, down);
+piano.onLeave = () => leavePiano();
+function sitPiano(s: Seat) {
+  player.sit(s);
+  player.yaw = s.facing;
+  player.pitch = -0.42;
+  player.hands = piano.hands;
+  input.clearKeys();
+  piano.open();
+  if (!isTouch && document.pointerLockElement) { skipPause = true; document.exitPointerLock(); }
+}
+function leavePiano(relock = true) {
+  piano.close();
+  player.stand();
+  input.clearKeys();
+  if (relock && input.enabled && !isTouch) input.lock();
+}
 player.sens = profile.sens;
 const applySettings = () => { $('fps').classList.toggle('hidden', !profile.showFps); };
 applySettings();
@@ -132,13 +160,68 @@ async function boot() {
   progress(1, '欢迎回来');
   dl.pruneCache();
   $('loading').classList.add('hidden');
-  $('start').classList.remove('hidden');
+  // straight to 角色: log in, register, or go in as a guest (the start card is no longer shown)
+  pause('role');
   ready = true;
+  // the 教学楼 interior: after the start, in the background (it is drawn only near the building)
+  if (campus && dl.has('assets/teach_in/scene.glb')) {
+    world.loadPart('assets/teach_in', get).then((r) => {
+      interior = r;
+      // polished floors reflect (terrazzo and marble in the lobby, glazed corridor tiles; matt classroom tiles)
+      r.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const k = /lbaked_tin_(floor_grey|floor_beige|marble|terrazzo)/.exec(String(m.userData?.baked ?? ''))?.[1];
+        if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'marble' ? 0.6 : k === 'floor_beige' ? 0.28 : 0.45);
+      });
+      // its shaders now, in the background (else the first step into the building stalls while they compile)
+      renderer.compileAsync(r, camera, world.scene).catch(() => {});
+      // the classrooms' furniture, copied into every room (small; loads while the player walks over)
+      if (dl.has('assets/teach_cls/scene.glb')) {
+        world.loadRooms('assets/teach_cls', get).then((g) => { rooms = g; renderer.compileAsync(g, camera, world.scene).catch(() => {}); })
+          .catch((e) => console.warn('classroom furniture not loaded:', e));
+      }
+    }).catch((e) => console.warn('teaching building interior not loaded:', e));
+  }
 }
 let ready = false;
 let grass: Grass | null = null;
 let crowd: Crowd | null = null;
 let mini: Hoops | Rally | Pong | null = null;    // a minigame in progress
+let interior: THREE.Object3D | null = null;       // 教学楼 interior (assets/teach_in), loaded after the start
+let rooms: THREE.Object3D | null = null;          // its classrooms' furniture (assets/teach_cls)
+const refl = new FloorReflection(renderer, 0.5);  // mirror for the interior's polished floors (not on 低)
+let groundY = 0;
+let indoor = 0;                                   // 0 outside .. 1 inside the teaching building (eased)
+const BASE_EXPOSURE = renderer.toneMappingExposure;
+
+/**
+ * The 教学楼 interior is drawn only near the building (outside, its windows are opaque glass); inside,
+ * the view brightens like eyes getting used to a room (the interior bake is darker than the street).
+ */
+function updateInterior(dt: number) {
+  if (!interior) return;
+  const near = (v: THREE.Vector3) => v.x > 6 && v.x < 126 && -v.z > 80 && -v.z < 124 && v.y < 30;
+  const p = player.pos;
+  interior.visible = near(p) || near(camera.position);
+  if (rooms) {
+    rooms.visible = interior.visible;
+    // each classroom's furniture only on the player's floor and within 30 m (seen through the doors and the
+    // high corridor windows); a shared copy, so showing or hiding it costs nothing
+    if (rooms.visible) for (const g of rooms.children) {
+      const c = g.userData.center as THREE.Vector3 | undefined;
+      g.visible = !c || (Math.abs(c.y - p.y) < 1.8 && Math.hypot(c.x - p.x, c.z - p.z) < 30);
+    }
+  }
+  // in the 教学楼 (its towers, the stair tower and the 4F block through the 连廊 too; not the road under that block)
+  const bx = p.x, by = -p.z;
+  const inside = p.y < 26 && ((bx > 12.7 && bx < 85.5 && by > 91.75 && by < 112.1) ||
+    (bx > 15.05 && bx < 22.7 && by > 86.6 && by < 104) || (bx > 75.54 && bx < 83.19 && by > 86.6 && by < 111.9) ||
+    (bx > 10.2 && bx < 12.7 && by > 96 && by < 100.85) ||
+    (bx > 85.5 && bx < 121.7 && by > 95.1 && by < 114.7 && (p.y > 8.2 || bx < 88.5 || bx > 99)) ||
+    (bx > 112.7 && bx < 121.7 && by > 86.6 && by < 114.7));
+  indoor += ((inside ? 1 : 0) - indoor) * Math.min(1, dt * 1.2);
+  renderer.toneMappingExposure = BASE_EXPOSURE * (1 + 2.0 * indoor);
+}
 
 // ---- playing / menu. The menu opens on Tab, on Esc (the browser frees the mouse; we follow it), on ≡
 // (phones) and from 选择角色 on the start card; 继续游戏, Tab, Esc or a click beside the card closes it.
@@ -151,6 +234,7 @@ function start() {
   input.lock();
 }
 function pause(tab?: string) {
+  if (piano.active) leavePiano(false);
   input.enabled = false;
   pausedAt = performance.now();
   $('hud').classList.add('hidden');
@@ -159,7 +243,9 @@ function pause(tab?: string) {
 }
 const growth = loadGrowth();
 const board = new LocalBoard();          // → a server board once there is a server
+const accounts = new LocalAccounts();    // → RemoteAccounts (same interface) once there is a server
 const panel = new Panel(profile, {
+  onEnter: start,
   onResume: start,
   onLook: (p) => player.setLook(p.look),
   onSettings: (p) => { player.sens = p.sens; applySettings(); },
@@ -168,7 +254,7 @@ const panel = new Panel(profile, {
   onMeet: () => { start(); meetBegin(); },
   quality: () => ({ ...quality, gpu }),
   meetBlocked: () => !ready ? '场景还在加载' : !crowd ? '关闭 NPC 时（?npc=0）不能参加运动会' : mini ? '正在比赛中：先结束或离开当前比赛' : '',
-}, growth, board);
+}, growth, board, accounts);
 
 // ---- 运动会 (成长 page): the three games one after another; leaving any of them drops the whole meet
 const meet = { on: false, step: 0, scores: {} as Partial<Record<EventKey, [number, number]>> };
@@ -225,7 +311,11 @@ $('startbtn').addEventListener('click', start);
 $('leave-game').addEventListener('click', () => { mini?.leave(); start(); });
 $('rolebtn').addEventListener('click', () => pause('role'));
 $('btn-menu').addEventListener('pointerdown', (e) => { e.preventDefault(); if (input.enabled) pause(); });
-input.onPause = () => pause();
+input.onPause = () => {
+  if (skipPause) { skipPause = false; return; }        // (the piano let the mouse go on purpose)
+  pause();
+};
+
 addEventListener('keydown', (e) => {
   if (!ready) return;
   // the 成绩单 picture over the menu: Esc / Tab close just the picture
@@ -235,13 +325,14 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Tab') {
+    if (panel.isOpen && e.target instanceof HTMLInputElement) return;   // Tab moves between 用户名 / 密码 fields
     e.preventDefault();
-    if (panel.isOpen) start();
+    if (panel.isOpen) { if (panel.entered) start(); }
     else if (input.enabled) {
       if (document.pointerLockElement) document.exitPointerLock();   // → pointerlockchange → pause()
       else pause();
     }
-  } else if (e.code === 'Escape' && panel.isOpen && performance.now() - pausedAt > 400) {
+  } else if (e.code === 'Escape' && panel.isOpen && panel.entered && performance.now() - pausedAt > 400) {
     start();          // (the browser may refuse to take the mouse back on Esc: then a click resumes)
   }
 });
@@ -284,6 +375,7 @@ renderer.setAnimationLoop(() => {
   const raw = clock.getDelta();
   const dt = Math.min(raw, 0.1);
   if (!ready) return;
+  perf.begin();
   adaptive?.update(raw, input.enabled);
   if (watch && quality.autoTier !== 'low' &&
       watch.update(raw, input.enabled, !adaptive || adaptive.atFloor)) stepDown();
@@ -304,6 +396,7 @@ renderer.setAnimationLoop(() => {
       grass?.update(clock.elapsedTime, camera.position, mini.playerPos);
       minimap.update(mini.playerPos, player.yaw);
       renderer.render(world.scene, camera);
+      perf.end();
       return;
     }
     // the key that just ended a game (E on the last card) must not also open a door or start a game here
@@ -317,9 +410,22 @@ renderer.setAnimationLoop(() => {
       : game === 'pong' ? new Pong(world.scene, camera, player, crowd) : new Rally(world.scene, camera, player, crowd);
     return;
   }
-  if (f.use) world.toggleDoorsNear(player.pos);
+  if (f.use) {
+    // E: stand up; else open the door in front; else sit on the nearest classroom chair
+    if (player.seat) { if (piano.active) leavePiano(); else player.stand(); }
+    else if (!world.toggleDoorsNear(player.pos)) {
+      const s = world.seatNear(player.pos);
+      if (s?.piano) sitPiano(s);
+      else if (s) player.sit(s);
+    }
+  }
+  if (piano.active) {
+    f.moveX = f.moveY = 0; f.jump = false;            // (the keys belong to the piano; the stick does nothing)
+    piano.update(dt);
+  }
   world.update(dt);
   player.update(dt, f, world.colliders, camera);
+  updateInterior(dt);
   if (crowd) {
     // NPCs are solid: push the player out of them (they step aside on their own)
     crowd.forEachVisible((x, y, z) => {
@@ -333,7 +439,8 @@ renderer.setAnimationLoop(() => {
     crowd.update(dt, camera, player.pos, input.enabled);
   }
 
-  const door = input.enabled ? world.doorNear(player.pos) : null;
+  const door = input.enabled && !player.seat ? world.doorNear(player.pos) : null;
+  const seat = input.enabled && !door && !game && !player.seat ? world.seatNear(player.pos) : null;
   const prompt = $('prompt');
   const unlocked = input.enabled && !isTouch && !document.pointerLockElement;
   if (game) {
@@ -344,15 +451,25 @@ renderer.setAnimationLoop(() => {
     const verb = door.target > 0.5 ? '关' : '开';
     prompt.textContent = isTouch ? `点“${verb}门”按钮` : `按 E ${verb}${door.label}`;
     $('btn-use').textContent = `${verb}门`;
-  } else if (unlocked) {
+  } else if (player.seat && input.enabled) {
+    prompt.textContent = isTouch ? '点“站起”按钮，或走动' : '按 E 或走动 站起来';
+    $('btn-use').textContent = '站起';
+  } else if (seat) {
+    prompt.textContent = isTouch ? (seat.piano ? '点“弹琴”按钮坐下弹钢琴' : '点“坐下”按钮') : (seat.piano ? '按 E 坐下弹钢琴' : '按 E 坐下');
+    $('btn-use').textContent = seat.piano ? '弹琴' : '坐下';
+  } else if (unlocked && !piano.active) {
     prompt.textContent = '点击画面继续';
   }
-  prompt.classList.toggle('hidden', !door && !unlocked && !game);
-  $('btn-use').classList.toggle('hidden', !door && !game);
+  const sitting = !!player.seat && input.enabled && !piano.active;     // (the piano has its own 起身)
+  prompt.classList.toggle('hidden', !door && !(unlocked && !piano.active) && !game && !seat && !sitting);
+  $('btn-use').classList.toggle('hidden', !door && !game && !seat && !sitting);
 
   grass?.update(clock.elapsedTime, camera.position, player.pos);
   minimap.update(player.pos, player.yaw);
+  if (player.onGround) groundY = player.pos.y;
+  refl.update(world.scene, camera, interior?.visible && indoor > 0.3 && tier.tier !== 'low' ? groundY : null);
   renderer.render(world.scene, camera);
+  perf.end();
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 0.5) {
     const sc = adaptive && adaptive.scale < 0.99 ? ` ${Math.round(adaptive.scale * 100)}%` : '';
@@ -368,4 +485,4 @@ boot().catch((e) => {
 });
 
 // debug handle for automated checks in dev builds
-if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini };
+if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, piano, sitPiano };

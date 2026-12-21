@@ -9,6 +9,7 @@ export interface Manifest {
   files: Record<string, { size: number; hash: string }>;
   scenes?: Record<string, string>;     // quality tier -> its scene model (src/tier.ts)
   tiers?: Record<string, string[]>;    // quality tier -> the files it downloads
+  later?: Record<string, { size: number; hash: string }>;   // loaded after the start (教学楼 interior)
 }
 
 const CACHE = 'fz-assets-v1';
@@ -38,11 +39,11 @@ export class Downloads {
 
   /** URL with the content hash, so a changed file is a new URL (and the old copy is never used). */
   url(rel: string) {
-    const f = this.manifest.files[rel];
+    const f = this.manifest.files[rel] ?? this.manifest.later?.[rel];
     return f ? `./${rel}?v=${f.hash}` : `./${rel}`;
   }
 
-  has(rel: string) { return rel in this.manifest.files; }
+  has(rel: string) { return rel in this.manifest.files || rel in (this.manifest.later ?? {}); }
 
   /** Start every download of this tier at once (the browser runs them side by side). */
   startAll() { for (const rel of this.list) this.get(rel); }
@@ -89,7 +90,8 @@ export class Downloads {
   async pruneCache() {
     if (!('caches' in self)) return;
     try {
-      const keep = new Set(Object.keys(this.manifest.files).map((rel) => new URL(this.url(rel), location.href).href));
+      const keep = new Set([...Object.keys(this.manifest.files), ...Object.keys(this.manifest.later ?? {})]
+        .map((rel) => new URL(this.url(rel), location.href).href));
       const c = await caches.open(CACHE);
       for (const req of await c.keys()) if (!keep.has(req.url)) await c.delete(req);
     } catch { /* storage may be unavailable (private mode): nothing to clean */ }

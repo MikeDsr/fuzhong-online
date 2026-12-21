@@ -104,9 +104,10 @@ button.primary:hover { filter: brightness(1.15); }
 .swatches { display: flex; gap: 10px; }
 .swatches button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.25); cursor: pointer; padding: 0; }
 .swatches button.on { border-color: #e3c48f; box-shadow: 0 0 0 2px rgba(227,196,143,0.35); }
-#role-name { flex: 1; min-width: 0; font: inherit; font-size: 15px; color: var(--ink); background: rgba(255,255,255,0.08);
+#role-name, .field { flex: 1; min-width: 0; font: inherit; font-size: 15px; color: var(--ink); background: rgba(255,255,255,0.08);
   border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 7px 10px; outline: none; }
-#role-name:focus { border-color: #7fc4a3; }
+#role-name:focus, .field:focus { border-color: #7fc4a3; }
+#role-name:disabled { opacity: 0.6; }
 .role { display: flex; gap: 18px; align-items: stretch; }
 #role-preview { width: 210px; height: 290px; flex: none; border-radius: 12px; cursor: grab; touch-action: none;
   background: radial-gradient(80% 60% at 50% 40%, rgba(127,196,163,0.18), rgba(255,255,255,0.03)); }
@@ -259,3 +260,42 @@ body.touch #btn-menu { right: calc(10px + env(safe-area-inset-right)); top: calc
 body.touch #fps { right: calc(10px + env(safe-area-inset-right)); top: calc(6px + env(safe-area-inset-top)); }
 body.touch #minimap-wrap { left: calc(10px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); }
 body.touch #mg-hint { bottom: calc(12px + env(safe-area-inset-bottom)); max-width: 52%; white-space: normal; text-align: center; font-size: 12px; }
+
+/* account (角色 page) */
+.acct { margin: 0 0 6px; padding: 12px 14px 10px; border-radius: 12px; background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.08); }
+.acct .seg.acct-mode { margin: 0 0 6px; }
+.acct .row > label { width: 64px; }
+.acct-msg { min-height: 18px; margin: 4px 0 8px; }
+.acct-msg.err { color: #f0a08a; }
+.acct-msg.ok { color: #8fd6b2; }
+.acct-in { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.acct-in b { color: #e3c48f; }
+button.linkbtn.inline { display: inline; margin: 0 0 0 auto; }
+p.small { font-size: 12px; }
+button.primary.enter { margin-top: 14px; }
+
+/* ---- the piano (rear lobby): the keyboard on screen while seated at it ---- */
+#piano { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(96vw, 980px);
+  pointer-events: auto; background: rgba(14,16,15,0.78); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px;
+  padding: 8px 10px 8px; user-select: none; -webkit-user-select: none; touch-action: none; }
+.pk-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.pk-bar button { font: inherit; font-size: 13px; color: #fff; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.pk-bar button.on { background: #2f6b55; border-color: #7fc4a3; }
+.pk-oct { min-width: 92px; text-align: center; color: var(--muted); }
+.pk-leave { margin-left: auto; }
+.pk-keys { position: relative; height: 150px; border-top: 3px solid #5a0c10; border-radius: 0 0 6px 6px; overflow: hidden; touch-action: none; }
+.pk-k { position: absolute; top: 0; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column;
+  justify-content: flex-end; align-items: center; font-size: 11px; }
+.pk-w { height: 100%; background: linear-gradient(#f3f1ea, #e6e2d8); border: 1px solid #8a867c; border-top: none; border-radius: 0 0 5px 5px; color: #555; z-index: 1; }
+.pk-b { height: 62%; background: linear-gradient(#2a2a2a, #0b0b0b); border: 1px solid #000; border-radius: 0 0 3px 3px; color: #ccc; z-index: 2; box-shadow: 0 2px 3px rgba(0,0,0,0.5); }
+.pk-w.on { background: linear-gradient(#d9e8df, #b8d3c4); }
+.pk-b.on { background: linear-gradient(#2f6b55, #1c4033); }
+.pk-l { font-weight: 600; margin-bottom: 4px; pointer-events: none; }
+.pk-n { font-size: 10px; color: #a33; margin-bottom: 3px; pointer-events: none; }
+.pk-b .pk-l { font-size: 10px; }
+.pk-hint { margin-top: 6px; font-size: 12px; color: var(--muted); text-align: center; }
+.pk-hint b { color: #fff; }
+body.touch #piano { bottom: calc(6px + env(safe-area-inset-bottom)); width: calc(100vw - 20px); }
+body.touch .pk-keys { height: 34vh; }

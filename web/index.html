@@ -74,6 +74,21 @@
       </section>
 
       <section data-page="role" class="hidden">
+        <div id="acct" class="acct">
+          <div id="acct-out">
+            <div class="seg acct-mode" id="acct-mode"><button data-v="login" class="on">登录</button><button data-v="register">注册</button></div>
+            <form id="acct-form" autocomplete="on" onsubmit="return false">
+              <div class="row"><label for="acct-name">用户名</label><input id="acct-name" class="field" type="text" maxlength="12" autocomplete="username" placeholder="2–12 个字：汉字、字母、数字" /></div>
+              <div class="row"><label for="acct-pass">密码</label><input id="acct-pass" class="field" type="password" maxlength="32" autocomplete="current-password" placeholder="至少 6 位" /></div>
+              <div class="row hidden" id="acct-pass2-row"><label for="acct-pass2">确认密码</label><input id="acct-pass2" class="field" type="password" maxlength="32" autocomplete="new-password" placeholder="再输一遍" /></div>
+              <p id="acct-msg" class="hint left acct-msg"></p>
+              <button id="acct-go" type="submit" class="primary">登录</button>
+            </form>
+            <p id="acct-local" class="hint left small">服务器还没上线：账号暂时只存在这台电脑的浏览器里，换电脑或清空浏览器数据就没了。</p>
+          </div>
+          <div id="acct-in" class="acct-in hidden">已登录：<b id="acct-me"></b><button id="acct-logout" class="linkbtn inline">退出登录</button></div>
+        </div>
+        <p class="gsub" id="role-title">选择角色</p>
         <div class="role">
           <canvas id="role-preview"></canvas>
           <div class="role-opts">
@@ -84,6 +99,7 @@
             <p class="hint">男女生校服同款。拖动人物可以转着看。</p>
           </div>
         </div>
+        <button id="enter" class="primary enter">以游客身份进入</button>
       </section>
 
       <section data-page="growth" class="hidden">
@@ -117,8 +133,8 @@
       <section data-page="intro" class="hidden prose">
         <p>欢迎来到十里店南街21号。</p>
         <p>《附中Online》是一个致力于还原真实西北师大附中校园场景的 3D 开放世界项目。</p>
-        <p class="h">【当前版本 v1.3.0】</p>
-        <p>已完整呈现校园的室外全貌。你可以自定义角色，在熟悉的操场、林荫道和建筑间自由探索。有NPC，可以简单互动，打篮球、打羽毛球等。</p>
+        <p class="h">【当前版本 v2.0.0】</p>
+        <p>已完整呈现校园的室外全貌和教学楼室内部分(室内部分暂未严格1:1复刻，部分室内布局可能和真实附中不完全相符)。你可以自定义角色，在熟悉的操场、林荫道和建筑间自由探索。有NPC，可以简单互动，打篮球、打羽毛球、乒乓球等。可以参加运动会打榜排名(暂未接入服务器，只有本地数据)，还可以在教学楼一楼大厅弹奏钢琴。</p>
         <p class="h">【未来规划】</p>
         <p>后续将逐步开放室内场景、多人联机系统，以及基于校园生活的社团玩法与任务线。</p>
         <p class="note">本项目为非商业校友同人项目，与官方无关。</p>
@@ -155,6 +171,14 @@
         <button id="mg-again" class="primary">再来一局</button>
         <button id="mg-leave" class="linkbtn">离开</button>
       </div>
+    </div>
+    <div id="piano" class="hidden">
+      <div class="pk-bar">
+        <button class="pk-down">◀ 低八度</button><span class="pk-oct"></span><button class="pk-up">高八度 ▶</button>
+        <button class="pk-pedal">延音踏板</button><button class="pk-leave">起身</button>
+      </div>
+      <div class="pk-keys"></div>
+      <div class="pk-hint desktop-only">键盘弹奏：下排 <b>Z S X D C V…</b>　上排 <b>Q 2 W 3 E R…</b>　·　<b>← →</b> 换八度　·　按住 <b>Shift</b> 延音　·　<b>空格</b> 起身　·　也可以用鼠标点琴键</div>
     </div>
     <div id="prompt" class="hidden"></div>
     <div id="toast" class="hidden"></div>

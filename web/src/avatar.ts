@@ -119,6 +119,11 @@ function vPart(geo: THREE.BufferGeometry, v0: number, v1: number) {
  * joints: knees and elbows that bend (the player and the NPCs, owner 2026-12-12). Without: the original
  * one-piece legs and arms; the knee / elbow groups are then empty pivots that change nothing.
  */
+/** Size of the people in the world (player and NPCs) relative to the model below. The figure is built with a
+ * big head and wide body; at 1.0 it stands 1.90 m with its hair and made the classrooms look like a doll's
+ * house (owner 2026-12-18): 0.95 gives about 1.80 m (0.9 was too small). The mini-games and the menu's preview keep 1.0. */
+export const FIG_SCALE = 0.95;
+
 export function buildAvatar(look: Look = DEFAULT_PROFILE.look, joints = false): Avatar {
   const g = new THREE.Group();
   const girl = look.gender === 'f';
@@ -128,13 +133,17 @@ export function buildAvatar(look: Look = DEFAULT_PROFILE.look, joints = false): 
   const std = (o: THREE.MeshStandardMaterialParameters) =>
     new THREE.MeshStandardMaterial({ roughness: 0.8, envMapIntensity: 1, ...o });
   const col = (c: string | number, rough = 0.8) => std({ color: c, roughness: rough });
-  const skin = col(0xe6bf9c, 0.7), hair = col((HAIR_COLORS[look.hairColor] ?? HAIR_COLORS.black)[0], 0.6), navy = col(NAVY, 0.75), white = col(WHITE, 0.7);
+  // boys a touch more tanned, girls a touch fairer (owner 2026-12-21: boys masculine, girls soft)
+  const skin = col(girl ? 0xeec7a8 : 0xe0b591, 0.7), hair = col((HAIR_COLORS[look.hairColor] ?? HAIR_COLORS.black)[0], 0.6), navy = col(NAVY, 0.75), white = col(WHITE, 0.7);
   const shoe = col(0xf2f2f0, 0.6), sole = col(0x9a9a98, 0.8), eye = col(0x141414, 0.4), brow = col(0x2a211a, 0.7);
-  const lip = col(0xc58f7c, 0.7);
+  const lip = col(girl ? 0xc8645f : 0xa86a5c, 0.6), blush = col(0xebb9a5, 0.8);   // only a little warmer than the skin (owner: subtle)
+  // eyes (2026-12-21, owner: make the figure look nicer): white, a dark brown iris, a small catch light
+  const sclera = col(0xf3efe8, 0.35), iris = col(0x2a1b12, 0.25), glint = col(0xffffff, 0.2);
   // what each material is (npc/body.ts bakes the NPCs from this same figure: cloth can be recoloured,
   // hair takes its colour per person, textured faces go to an atlas)
   for (const [m, kind] of [[skin, 'skin'], [hair, 'hair'], [navy, 'cloth'], [white, 'cloth'], [shoe, 'shoe'],
-    [sole, 'shoe'], [eye, 'face'], [brow, 'face'], [lip, 'face']] as const) m.userData.kind = kind;
+    [sole, 'shoe'], [eye, 'face'], [brow, 'face'], [lip, 'face'], [sclera, 'face'], [iris, 'face'],
+    [glint, 'face'], [blush, 'face']] as const) m.userData.kind = kind;
 
   const badge = new Image();
   const front = std({ map: jacketTex(true) });
@@ -255,22 +264,49 @@ export function buildAvatar(look: Look = DEFAULT_PROFILE.look, joints = false): 
   const earL = mesh(rbox(0.04, 0.08, 0.06, 0.015), skin), earR = earL.clone();
   earL.position.set(-0.155, 0.16, 0.01);
   earR.position.set(0.155, 0.16, 0.01);
-  const hairParts = buildHair(look.hair, hair, mesh, rbox);
-  const e1 = mesh(rbox(0.045, 0.05, 0.012, 0.01), eye), e2 = e1.clone();
-  e1.position.set(-0.07, 0.19, -0.149);
-  e2.position.set(0.07, 0.19, -0.149);
-  const b1 = mesh(new THREE.BoxGeometry(0.07, 0.014, 0.01), brow), b2 = b1.clone();
-  b1.position.set(-0.07, 0.235, -0.149);
-  b2.position.set(0.07, 0.235, -0.149);
-  const mouth = mesh(new THREE.BoxGeometry(0.07, 0.014, 0.01), lip);
-  mouth.position.set(0, 0.085, -0.149);
-  head.add(face, earL, earR, ...hairParts, e1, e2, b1, b2, mouth);
-  if (girl) {                                          // a fine lash line over each eye
-    const l1 = mesh(new THREE.BoxGeometry(0.056, 0.01, 0.01), eye), l2 = l1.clone();
-    l1.position.set(-0.07, 0.218, -0.15);
-    l2.position.set(0.07, 0.218, -0.15);
-    head.add(l1, l2);
+  const hairParts = buildHair(look.hair, hair, skin, mesh, rbox);
+  // Face (owner 2026-12-21: nicer; boys masculine, girls soft). Layers stand out from the face's front
+  // (z -0.145) one above the other, so nothing is coplanar (no z-fighting).
+  // eyes: white, a dark brown iris, catch light(s), a dark upper lid line. Boys narrower, girls bigger and
+  // rounder with lashes that flick out at the corners.
+  const ew = girl ? 0.056 : 0.054, eh = girl ? 0.05 : 0.036, ey = girl ? 0.186 : 0.188;
+  const faceParts: THREE.Object3D[] = [];
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, rz = 0) => {
+    const o = mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z);
+    o.rotation.z = rz;
+    faceParts.push(o);
+    return o;
+  };
+  for (const sx of [-1, 1]) {
+    const x = sx * 0.07;
+    box(ew, eh, 0.012, sclera, x, ey, -0.145);                                        // front z -0.151
+    box(girl ? 0.032 : 0.028, eh - 0.003, 0.012, iris, x + sx * 0.002, ey - 0.001, -0.148);  // -0.154
+    box(girl ? 0.011 : 0.008, girl ? 0.011 : 0.008, 0.006, glint, x + sx * 0.008, ey + eh * 0.24, -0.1525);
+    if (girl) box(0.005, 0.005, 0.006, glint, x - sx * 0.006, ey - eh * 0.25, -0.1525);
+    box(ew + 0.006, girl ? 0.01 : 0.008, 0.014, eye, x, ey + eh / 2 + 0.002, -0.146);   // upper lid
+    if (girl) box(0.016, 0.008, 0.014, eye, x + sx * (ew / 2 + 0.004), ey + eh / 2 + 0.006, -0.146, sx * 0.6);  // lash flick
   }
+  // brows: boys thick, straight and a little lower; girls fine, higher, gently arched (outer ends down)
+  for (const sx of [-1, 1]) {
+    if (girl) {
+      box(0.036, 0.01, 0.01, brow, sx * 0.058, 0.25, -0.149, sx * 0.1);
+      box(0.03, 0.009, 0.01, brow, sx * 0.087, 0.246, -0.1492, -sx * 0.25);
+    } else {
+      box(0.072, 0.02, 0.01, brow, sx * 0.07, 0.237, -0.149, -sx * 0.04);
+    }
+  }
+  // a small, low nose: just a slight bump that catches the light (owner: the first, bigger one looked odd)
+  const nose = mesh(girl ? rbox(0.022, 0.024, 0.013, 0.006) : rbox(0.026, 0.03, 0.016, 0.007), skin);
+  nose.position.set(0, 0.128, -0.146);
+  faceParts.push(nose);
+  // mouth (owner: the flat block looked odd): a thin line turning up a little at the corners, a gentle smile
+  const mw = girl ? 0.04 : 0.05, mt = girl ? 0.011 : 0.009, my = girl ? 0.09 : 0.088;
+  box(mw * 0.56, mt, 0.01, lip, 0, my, -0.149);
+  for (const sx of [-1, 1]) box(mw * 0.3, mt, 0.01, lip, sx * mw * 0.36, my + 0.003, -0.1492, sx * 0.32);
+  // girls: a faint blush on the cheeks
+  if (girl) for (const sx of [-1, 1]) box(0.034, 0.012, 0.004, blush, sx * 0.092, 0.137, -0.1465);
+  head.add(face, earL, earR, ...hairParts, ...faceParts);
 
   g.add(torso, hem, collar, collarEdge, neck, head);
   return { group: g, legL, legR, kneeL, kneeR, armL, armR, elbowL, elbowR, head };
@@ -279,39 +315,63 @@ export function buildAvatar(look: Look = DEFAULT_PROFILE.look, joints = false): 
 type MeshFn = (geo: THREE.BufferGeometry, m: THREE.Material | THREE.Material[]) => THREE.Mesh;
 type RBox = (w: number, h: number, d: number, r: number) => THREE.BufferGeometry;
 
-/** Hair pieces in head space (face centre y 0.17, front face z -0.145, back +0.145). */
-function buildHair(style: string, m: THREE.Material, mesh: MeshFn, rbox: RBox): THREE.Object3D[] {
-  const at = (geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, rz = 0) => {
-    const o = mesh(geo, m);
+/** Hair pieces in head space (face centre y 0.17, top 0.33, front face z -0.145, back +0.145, sides x ±0.15).
+ * Owner 2026-12-21: nicer, and 短碎发 / 偏分 clearly different: 短碎发 a low crop with a jagged fringe of short
+ * locks and a few tufts; 偏分 more height, a parting line (scalp) on one side and a big fringe swept across. The
+ * girls' bangs are separate soft locks that stop above the brows. */
+function buildHair(style: string, m: THREE.Material, scalp: THREE.Material, mesh: MeshFn, rbox: RBox): THREE.Object3D[] {
+  const at = (geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, rz = 0, mat = m) => {
+    const o = mesh(geo, mat);
     o.position.set(x, y, z);
     o.rotation.set(rx, 0, rz);
     return o;
   };
   const sides = (h: number, d: number, y: number, z: number) => [
     at(rbox(0.03, h, d, 0.012), -0.152, y, z), at(rbox(0.03, h, d, 0.012), 0.152, y, z)];
+  // locks side by side across the forehead: [x, length, tilt]; tops at y top, front at z -0.16
+  const locks = (top: number, w: number, ls: [number, number, number][], r = 0.02) =>
+    ls.map(([x, h, rz], i) => at(rbox(w, h, 0.05 - (i % 2) * 0.006, r), x, top - h / 2, -0.135 + (i % 2) * 0.003, 0, rz));
+  // the girls' bangs: five soft locks, the middle ones a little longer, all ending above the brows (y 0.255)
+  const bangs = () => locks(0.312, 0.06, [[-0.122, 0.046, 0.1], [-0.064, 0.056, -0.05], [-0.005, 0.05, 0.06],
+    [0.056, 0.058, -0.06], [0.118, 0.047, -0.1]], 0.01);
+  // strands framing the face in front of the ears (bob, long)
+  const frame = (h: number) => [at(rbox(0.035, h, 0.05, 0.015), -0.142, 0.3 - h / 2, -0.115),
+    at(rbox(0.035, h, 0.05, 0.015), 0.142, 0.3 - h / 2, -0.115)];
   switch (style) {
     case 'buzz':                                       // 寸头: a close crop, no fringe
       return [at(rbox(0.31, 0.08, 0.3, 0.04), 0, 0.3, 0.005), at(rbox(0.31, 0.14, 0.05, 0.02), 0, 0.24, 0.128),
         ...sides(0.08, 0.2, 0.26, 0.03)];
-    case 'side':                                       // 偏分: more volume, the fringe swept to one side
-      return [at(rbox(0.325, 0.15, 0.315, 0.06), 0, 0.32, 0.005), at(rbox(0.32, 0.2, 0.08, 0.04), 0, 0.23, 0.12),
-        at(rbox(0.2, 0.07, 0.05, 0.02), 0.045, 0.285, -0.137, 0, -0.18),
-        at(rbox(0.1, 0.05, 0.045, 0.02), -0.1, 0.3, -0.135, 0, 0.1), ...sides(0.13, 0.2, 0.24, 0.03)];
-    case 'pony': {                                     // 马尾: full bangs, tied at the back
+    case 'side':                                       // 偏分: volume on top, parted on his right, swept across
+      return [at(rbox(0.325, 0.15, 0.315, 0.06), 0, 0.325, 0.005), at(rbox(0.32, 0.2, 0.08, 0.04), 0, 0.23, 0.12),
+        // the parting: a line of scalp along the top, a little left of the middle (x -0.065)
+        at(new THREE.BoxGeometry(0.01, 0.006, 0.2), -0.065, 0.4, -0.02, 0, 0, scalp),
+        // the big side: a raised quiff over the right part of the top, sweeping down across the forehead
+        at(rbox(0.21, 0.05, 0.24, 0.025), 0.045, 0.405, -0.01),
+        at(rbox(0.25, 0.06, 0.05, 0.02), 0.035, 0.302, -0.138, 0, -0.2),
+        at(rbox(0.08, 0.045, 0.045, 0.015), 0.135, 0.27, -0.132, 0, -0.4),
+        // the short side of the parting
+        at(rbox(0.07, 0.045, 0.045, 0.015), -0.115, 0.31, -0.133, 0, 0.1), ...sides(0.13, 0.2, 0.24, 0.03)];
+    case 'pony': {                                     // 马尾: soft bangs, tied at the back, the tail tapering
       const band = at(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 10), 0, 0.27, 0.17, Math.PI / 2);
       return [at(rbox(0.32, 0.13, 0.31, 0.06), 0, 0.315, 0.005), at(rbox(0.32, 0.2, 0.08, 0.04), 0, 0.23, 0.12),
-        at(rbox(0.29, 0.06, 0.05, 0.02), 0, 0.272, -0.135), ...sides(0.16, 0.2, 0.22, 0.03), band,
-        at(rbox(0.07, 0.3, 0.07, 0.03), 0, 0.12, 0.2, 0.22)];
+        ...bangs(), ...sides(0.16, 0.2, 0.22, 0.03), band,
+        at(rbox(0.075, 0.18, 0.07, 0.03), 0, 0.17, 0.205, 0.22), at(rbox(0.055, 0.15, 0.055, 0.025), 0, 0.03, 0.235, 0.12)];
     }
-    case 'bob':                                        // 齐耳短发: bangs, straight to the jaw
+    case 'bob':                                        // 齐耳短发: soft bangs, straight to the jaw
       return [at(rbox(0.33, 0.13, 0.32, 0.06), 0, 0.315, 0.005), at(rbox(0.33, 0.28, 0.08, 0.04), 0, 0.19, 0.12),
-        at(rbox(0.29, 0.06, 0.05, 0.02), 0, 0.272, -0.135), ...sides(0.26, 0.26, 0.17, 0.01)];
-    case 'long':                                       // 披肩长发: bangs, falling past the shoulders at the back
+        ...bangs(), ...frame(0.2), ...sides(0.26, 0.26, 0.17, 0.01)];
+    case 'long':                                       // 披肩长发: soft bangs, past the shoulders at the back
       return [at(rbox(0.33, 0.13, 0.32, 0.06), 0, 0.315, 0.005), at(rbox(0.34, 0.56, 0.08, 0.04), 0, 0.05, 0.13),
-        at(rbox(0.29, 0.06, 0.05, 0.02), 0, 0.272, -0.135), ...sides(0.36, 0.24, 0.12, 0.02)];
-    default:                                           // 短碎发 (the original look)
-      return [at(rbox(0.32, 0.13, 0.31, 0.06), 0, 0.315, 0.005), at(rbox(0.32, 0.2, 0.08, 0.04), 0, 0.23, 0.12),
-        at(rbox(0.29, 0.06, 0.05, 0.02), 0, 0.275, -0.135), ...sides(0.12, 0.2, 0.24, 0.03)];
+        ...bangs(), ...frame(0.3), ...sides(0.36, 0.24, 0.12, 0.02)];
+    default:                                           // 短碎发: a low crop, a jagged fringe of short locks
+      return [at(rbox(0.32, 0.11, 0.31, 0.05), 0, 0.318, 0.005), at(rbox(0.32, 0.2, 0.08, 0.04), 0, 0.23, 0.12),
+        ...locks(0.318, 0.062, [[-0.125, 0.05, 0.16], [-0.075, 0.075, -0.1], [-0.022, 0.06, 0.14], [0.03, 0.08, -0.08],
+          [0.08, 0.055, 0.12], [0.127, 0.065, -0.15]], 0.006),
+        // a few tufts sticking up a little on top
+        at(rbox(0.09, 0.035, 0.09, 0.015), -0.06, 0.375, -0.06, 0.15, 0.2),
+        at(rbox(0.08, 0.03, 0.08, 0.015), 0.07, 0.373, -0.02, -0.1, -0.25),
+        at(rbox(0.09, 0.03, 0.09, 0.015), 0.0, 0.372, 0.06, -0.2, 0.1),
+        ...sides(0.12, 0.2, 0.24, 0.03)];
   }
 }
 
