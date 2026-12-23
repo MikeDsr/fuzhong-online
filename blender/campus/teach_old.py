@@ -39,6 +39,7 @@ import bpy
 import bmesh
 from mathutils import Vector, Matrix
 from cbuild import MB, mat, text_obj
+import plaza
 
 # ------------------------------------------------------------------ dimensions
 FH = 3.6                 # storey height
@@ -115,6 +116,12 @@ BOXES = [
 ]
 ROOF_MAT = {'mid': 4, 'core': 4, 'o4': 5, 'o4end': 5}     # walls MB indices: 1 concrete, 4 tiles, 5 teal
 DOTS = {'tower', 'core', 'mid', 'end', 'estair', 'wing'}  # row of small white squares under the coping
+# The 5F wings' roofs (owner 2026-12-22: the 6F door leads out there). Drone shots: tiled either side of a raised strip
+# over the corridor (grey felt, brick sides with a row of low windows, light edges); at the west door steps in a recess
+# go up to the strip. Heights GUESS: low enough to climb back onto it from the tiles (a jump is 0.87 m).
+STRIP_Y, STRIP_H, STRIP_EDGE = (100.55, 103.95), 0.66, 0.08
+ROOF_DOOR = (101.65, 103.25)     # the 6F corridor's west door (y; teach_in: its end wall)
+ROOF_REC, ROOF_STEPS = (101.55, 103.35, 0.95), (5, 0.45)       # recess (y0, y1, landing depth), risers and tread
 RAILING = {'mid', 'core'}                                 # steel railing on top of the parapet (photos)
 DOWNPIPES = [(x, y, z0, z1 + DZ) for x, y, z0, z1 in [
     (31.35, 91.88, 0.0, 19.4), (66.89, 91.88, 0.0, 19.4),   # mid-front (aerial photo)
@@ -399,6 +406,9 @@ def style_holes(b, s, a0, a1, z0):
     elif t == 'core' and s in 'EW' and z0 > 0.1:  # 6th storey above the wing roofs
         for k in fl:
             out += row([a_y(s, y) for y in (106.3, 109.3)], 1.5, zf(k) + 0.9, zf(k) + 2.75)
+        if s == 'W' and INTERIOR:                 # the door onto the west wing's roof (teach_in: its leaves)
+            out.append(hole(a_y(s, ROOF_DOOR[0]), a_y(s, ROOF_DOOR[1]), zf(5), zf(5) + 2.1, d=0.1, kind='roofdoor',
+                            sill=False, transom=False))
         if s == 'E':                              # painted satellite + stars (rear photo)
             extra.append(('mural', a_y(s, 102.5)))
     elif t == 'end' and s == 'E' and W > 3.0:     # recessed balconies + a slit window column (track photo)
@@ -631,6 +641,53 @@ def mural(det, F, a):
             face_n(det, [ctr, pts[i], pts[(i + 1) % 10]], F.n, 2)
 
 
+def wing_roof(b, walls, trim, fr, gl, det, deck, steps):
+    """A 5F wing's roof: tiles, the raised felt strip over the corridor and (west) the steps up from the 6F door."""
+    x0, x1, y0, y1, h = b['x0'], b['x1'], b['y0'], b['y1'], b['h']
+    ys0, ys1 = STRIP_Y
+    top = h + STRIP_H
+
+    def flat(xa, ya, xb, yb, z, m):
+        face_n(deck, [(xa, ya, z), (xb, ya, z), (xb, yb, z), (xa, yb, z)], Z, m)
+    flat(x0, y0, x1, ys0, h, 0)
+    flat(x0, ys1, x1, y1, h, 0)
+    xr = x0
+    if steps:
+        r0, r1, land = ROOF_REC
+        n, tr = ROOF_STEPS
+        xr = x0 + land + (n - 1) * tr
+        flat(x0, r0, x0 + land, r1, h, 1)
+        for i in range(1, n + 1):                          # risers, treads (the last tread is the strip itself)
+            xa, za = x0 + land + (i - 1) * tr, h + STRIP_H * i / n
+            face_n(walls, [(xa, r0, za - STRIP_H / n), (xa, r1, za - STRIP_H / n), (xa, r1, za), (xa, r0, za)], Vector((-1, 0, 0)), 1)
+            if i < n:
+                flat(xa, r0, xa + tr, r1, za, 1)
+        for y, ny in ((r0, 1), (r1, -1)):                  # the recess's sides
+            face_n(walls, [(x0, y, h), (xr, y, h), (xr, y, top), (x0, y, top)], Vector((0, ny, 0)), 0)
+        flat(x0, ys0, xr, r0, top, 1)
+        flat(x0, r1, xr, ys1, top, 1)
+    flat(xr, ys0, x1, ys1, top, 1)
+    for y, s in ((ys0, 'N'), (ys1, 'S')):
+        F = Face(SIDES[s][0], Vector(SIDES[s][0]).dot(Vector((x0, y, 0))))
+        a0, a1 = sorted((F.a_of(x0, y), F.a_of(x1, y)))
+        k = int((a1 - a0) // 2.9)
+        holes = [hole(c - 0.7, c + 0.7, h + 0.20, h + 0.52, d=0.1, ndiv=2, transom=False, sill=False)
+                 for c in [(a0 + a1) / 2 + (i - (k - 1) / 2) * 2.9 for i in range(k)]]
+        surface(walls, F, a0, a1, h, top, holes, 0)
+        for q in holes:
+            reveals(walls, F, q, 0, 0)
+            window(fr, gl, F, q)
+        o = 0.05 if s == 'N' else -0.05
+        box(trim, Vector((x0, y - o, top - 0.05)), Vector((x1, y + 4 * o, top + STRIP_EDGE)), 0)
+    if steps:                                              # two outdoor units by the front parapet (drone shots)
+        for i in range(2):
+            x = 66.9 + i * 1.35
+            det.box(x - 0.5, 93.2, h + 0.12, x + 0.5, 93.62, h + 0.95, 0)
+            det.box(x - 0.42, 93.62, h + 0.22, x + 0.18, 93.632, h + 0.85, 1)
+            for e in (-0.38, 0.38):
+                det.box(x + e - 0.04, 93.15, h, x + e + 0.04, 93.67, h + 0.12, 1)
+
+
 def build(M, C):
     T = materials(M)
     rng.seed(7)
@@ -642,14 +699,17 @@ def build(M, C):
     gl = MB('teach_glass', [T['glass']], C)
     gn = MB('teach_glass_navy', [T['glass_navy']], C)
     det = MB('teach_details', [T['ac'], T['acdark'], T['star'], T['trim']], C)
+    for t in ('roof_tile', 'roof_felt'):
+        plaza.TEX_SIZE[t] = 3.0
+    deck = MB('teach_roof_deck', [plaza.detail_mat('roof_tile', 0.85), plaza.detail_mat('roof_felt', 0.9)], C)
     for b in B:
         h = b['h']
         ex = {s: exposure(B, b, s) for s in 'NSEW'}
-        face_n(walls, [(b['x0'], b['y0'], h), (b['x1'], b['y0'], h), (b['x1'], b['y1'], h), (b['x0'], b['y1'], h)],
-               Z, ROOF_MAT.get(b['tag'], 1))
-        if b['tag'] == 'mid':                        # grey strip down the middle of the tiled roof
-            face_n(walls, [(b['x0'], 99.5, h + 0.01), (b['x1'], 99.5, h + 0.01), (b['x1'], 103.0, h + 0.01),
-                           (b['x0'], 103.0, h + 0.01)], Z, 1)
+        if b['tag'] == 'mid':
+            wing_roof(b, walls, trim, fr, gl, det, deck, INTERIOR and b['x0'] > CX)
+        else:
+            face_n(walls, [(b['x0'], b['y0'], h), (b['x1'], b['y0'], h), (b['x1'], b['y1'], h), (b['x0'], b['y1'], h)],
+                   Z, ROOF_MAT.get(b['tag'], 1))
         for s in 'NSEW':
             n, fk, _ = SIDES[s]
             F = Face(n, Vector(n).dot(Vector((*_pt(b, s, 0.0), 0))))
@@ -726,6 +786,8 @@ def build(M, C):
         trim.box(x0, y0, z0, x1, y1, z1, 0)
     for x, y, z0, z1 in DOWNPIPES:
         fr.cyl((x, y, z0), (x, y, z1), 0.07, mat=1, seg=10)
+    plaza.detail_uv(deck)
+    deck.finish(recalc=False)
     bay(T, C, walls, trim, fr, CY_F, True)
     rear_bay(T, C, walls, trim, fr)
     dome(T, C, walls, trim)

@@ -19,6 +19,9 @@ if errorlevel 1 (echo interior bake failed %ERRORLEVEL% > out\campus\bake_done.t
 echo [2c/3] Baking the classrooms' furniture... log: out\campus\bake_rooms.log
 "%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --only teach_cls --out web\public\assets\teach_cls --res 2048 --samples 384 > out\campus\bake_rooms.log 2>&1
 if errorlevel 1 (echo rooms bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Classroom bake failed, see out\campus\bake_rooms.log & pause & exit /b 1)
+echo [2d/3] Baking the canteen interior... log: out\campus\bake_canteen.log
+"%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --only canteen_in --out web\public\assets\canteen_in --res 4096 --samples 384 > out\campus\bake_canteen.log 2>&1
+if errorlevel 1 (echo canteen bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Canteen bake failed, see out\campus\bake_canteen.log & pause & exit /b 1)
 echo [3/3] Slimming the model for the web (drops data the web never uses; the picture stays the same),
 echo       then measuring where NPCs can walk (web\public\assets\campus\nav.png)...
 pushd web

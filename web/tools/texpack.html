@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>texpack: loss</title><pre id="out">…</pre>
+<script type="module">
+// The loss of src/texpack.ts on the game's textures: /tools/texpack.html?f=bc7|astc&t=url,url. PSNR per mip level 0..2.
+import * as THREE from 'three';
+import { TexPacker } from '/src/texpack.ts';
+const Q = new URLSearchParams(location.search), out = document.getElementById('out');
+const r = new THREE.WebGLRenderer(); r.setSize(8, 8);
+const p = new TexPacker(r, Q.get('f') || undefined); out.textContent = 'kind ' + p.kind + '\n';
+const mat = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, l: { value: 0 } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader: 'varying vec2 u;uniform sampler2D t;uniform float l;void main(){vec3 c=textureLod(t,u,l).rgb;gl_FragColor=vec4(mix(1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,c*12.92,vec3(lessThanEqual(c,vec3(.0031308)))),1.);}', depthTest: false });
+const S = new THREE.Scene(); S.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat)); const cam = new THREE.Camera();
+const read = (t, l, w, h) => { const rt = new THREE.WebGLRenderTarget(w, h); mat.uniforms.t.value = t; mat.uniforms.l.value = l; r.setRenderTarget(rt); r.render(S, cam); const b = new Uint8Array(w * h * 4); r.readRenderTargetPixels(rt, 0, 0, w, h, b); r.setRenderTarget(null); rt.dispose(); return b; };
+const R = [];
+for (const u of (Q.get('t') || '').split(',')) {
+  const bmp = await createImageBitmap(await (await fetch(u)).blob(), { colorSpaceConversion: 'none' });
+  const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  const m = new THREE.MeshBasicMaterial({ map: t }), o = new THREE.Mesh(new THREE.BufferGeometry(), m), w = bmp.width, h = bmp.height;
+  const A = [0, 1, 2].map((l) => read(t, l, w >> l, h >> l)); const t0 = performance.now(); await p.packAll(o); const ms = performance.now() - t0;
+  const db = A.map((a, l) => { const b = read(m.map, l, w >> l, h >> l); let e = 0, mx = 0; for (let i = 0; i < a.length; i++) if (i % 4 < 3) { const d = a[i] - b[i]; e += d * d; mx = Math.max(mx, Math.abs(d)); } return (10 * Math.log10(65025 / (e / (a.length * .75) || 1e-9))).toFixed(1) + ' dB max ' + mx; });
+  R.push(u.split('/').pop() + ' ' + w + 'x' + h + ' ' + ms.toFixed(0) + ' ms: ' + db.join(' | ') + (m.map.isCompressedTexture ? '' : ' (NOT packed)')); out.textContent += R.at(-1) + '\n';
+}
+window.__done = [p.kind, ...R];
+</script>

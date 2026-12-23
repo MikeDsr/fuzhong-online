@@ -5,7 +5,10 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { chunkMeshes } from './chunk';
+import { breather, pause } from './pace';
 import { PERF_OFF } from './perf';
+import { freeImage, sendTexture, type TexPacker } from './texpack';
+import { still, type Lods } from './lod';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
@@ -33,12 +36,91 @@ export interface Door {
   parts?: { batch: THREE.BatchedMesh; id: number; mesh: THREE.Object3D }[]; // drawn in a batch (batchDoors)
 }
 
+/** A mesh's triangles in world space, positions only (for a collider), in small steps. */
+async function soup(g: THREE.BufferGeometry, mtx: THREE.Matrix4 | null, breathe: () => Promise<void>) {
+  const p = g.attributes.position, ix = g.index, n = ix ? ix.count : p.count, out = new Float32Array(n * 3), v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    if (i % 8000 === 0) await breathe();
+    v.fromBufferAttribute(p, ix ? ix.getX(i) : i);
+    if (mtx) v.applyMatrix4(mtx);
+    out[i * 3] = v.x; out[i * 3 + 1] = v.y; out[i * 3 + 2] = v.z;
+  }
+  const r = new THREE.BufferGeometry();
+  r.setAttribute('position', new THREE.BufferAttribute(out, 3));
+  return r;
+}
+
+/** geometry.applyMatrix4 in small steps (positions and normals; there are no tangents). */
+async function place(g: THREE.BufferGeometry, mtx: THREE.Matrix4, breathe: () => Promise<void>) {
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3().getNormalMatrix(mtx), { position: p, normal: n } = g.attributes;
+  for (let i = 0; i < p.count; i++) {
+    if (i % 8000 === 0) await breathe();
+    v.fromBufferAttribute(p, i).applyMatrix4(mtx); p.setXYZ(i, v.x, v.y, v.z);
+    if (n) { v.fromBufferAttribute(n, i).applyNormalMatrix(nm); n.setXYZ(i, v.x, v.y, v.z); }
+  }
+  g.boundingBox = g.boundingSphere = null;
+}
+
+/** A model's bounds in small steps, from the vertices its triangles use (three.js takes the whole buffer, also a shared one). */
+async function bounds(g: THREE.BufferGeometry, breathe: () => Promise<void>) {
+  if (g.boundingSphere) return;
+  const p = g.attributes.position, ix = g.index, n = ix ? ix.count : p.count, v = new THREE.Vector3(), box = new THREE.Box3();
+  for (let i = 0; i < n; i++) { if (i % 20000 === 0) await breathe(); box.expandByPoint(v.fromBufferAttribute(p, ix ? ix.getX(i) : i)); }
+  const c = box.getCenter(new THREE.Vector3());
+  let d = 0;
+  for (let i = 0; i < n; i++) { if (i % 20000 === 0) await breathe(); d = Math.max(d, c.distanceToSquared(v.fromBufferAttribute(p, ix ? ix.getX(i) : i))); }
+  if (g.boundingSphere) return;
+  g.boundingBox ??= box;
+  g.boundingSphere = new THREE.Sphere(c, Math.sqrt(d));
+}
+
+/** A picture as a texture, decoded off the page's thread (an <img> is decoded on it, at the upload: 0.1 s for a 4K light map). */
+async function picture(b: Blob): Promise<THREE.Texture> {
+  try {
+    const t = new THREE.Texture(await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+    t.needsUpdate = true;
+    return t;
+  } catch {
+    const src = URL.createObjectURL(b);
+    try { return await new THREE.TextureLoader().loadAsync(src); } finally { URL.revokeObjectURL(src); }
+  }
+}
+
+/** A collider's search tree, built by bvh.worker.ts (here, if there is no worker). g: triangles without an index. */
+let treeWorker: Worker | null | undefined;
+let treeId = 0;
+function treeFor(g: THREE.BufferGeometry): Promise<MeshBVH> {
+  if (treeWorker === undefined) {
+    try { treeWorker = new Worker(new URL('./bvh.worker.ts', import.meta.url), { type: 'module' }); } catch { treeWorker = null; }
+  }
+  const w = treeWorker;
+  if (!w || g.index) return Promise.resolve(new MeshBVH(g));
+  return new Promise((ok) => {
+    const id = ++treeId, pos = (g.attributes.position.array as Float32Array).slice();
+    const end = (f: () => MeshBVH) => { w.removeEventListener('message', heard); w.removeEventListener('error', bad); ok(f()); };
+    const heard = (e: MessageEvent) => { if (e.data.id === id) end(() => {
+      const b = e.data.box as number[], c = e.data.ball as number[];
+      g.boundingBox = new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5]));
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(c[0], c[1], c[2]), c[3]);     // (player.nearby asks for it)
+      return MeshBVH.deserialize(e.data.s, g);
+    }); };
+    const bad = () => { treeWorker = null; end(() => new MeshBVH(g)); };
+    w.addEventListener('message', heard);
+    w.addEventListener('error', bad);
+    w.postMessage({ id, pos }, [pos.buffer]);
+  });
+}
+
 export class World {
   scene = new THREE.Scene();
   colliders: Collider[] = [];
   doors: Door[] = [];
   seats: Seat[] = [];
   staticCollider!: THREE.Mesh;
+  /** 中 / 低: compresses the big textures on the card (texpack.ts). */
+  packer: TexPacker | null = null;
+  /** Lighter models for what is far (lod.ts). */
+  lods: Lods | null = null;
 
   constructor(private renderer: THREE.WebGLRenderer) {
     this.setupSky();
@@ -101,18 +183,88 @@ export class World {
     const root = gltf.scene;
     this.scene.add(root);
     const { staticGeos, doorObjs } = await this.prepare(root, meta, dir, get);
+    // the tables on the canteen's roof terrace (three.js box; the paving lies at 8.604): not stepped onto, like the
+    // classrooms' desks. They are baked in one mesh with other things, so they are told apart by place.
+    const terrace = dir.endsWith('/campus') ? this.takeBox(staticGeos, new THREE.Box3(
+      new THREE.Vector3(-159.0, 8.606, -81), new THREE.Vector3(-142.6, 9.7, -70.5))) : null;
     this.staticCollider = this.mergeCollider(staticGeos);
     this.colliders.push({ mesh: this.staticCollider, static: true });
-    this.addDoors(doorObjs);
-    if (!PERF_OFF) chunkMeshes(root, 40, 1e6, 20000);               // (performance: pieces out of view are skipped)
+    if (terrace) this.colliders.push({ mesh: this.mergeCollider([terrace]), furniture: true });
+    await this.addDoors(doorObjs);
+    if (dir.endsWith('/campus')) this.canteenLetters(root);
+    if (!PERF_OFF) await chunkMeshes(root, 40, 1e6, 20000);               // (performance: pieces out of view are skipped)
+    await this.packer?.packAll(root);
+    void this.lods?.add(root);
+    still(root);
     return gltf;
   }
 
   /**
-   * A model loaded after the start: the 教学楼 interior (assets/teach_in, baked on its own by
-   * bake_export.py --only teach_in). Added hidden; its own collider and doors join the campus ones.
+   * 智慧餐饮文化中心 on the 餐厅's front (canteen.py canteen_sign_*): raised white letters. In the shared atlas each is a
+   * few pixels wide and came out black in places (photo refs/canteen_in/front_day.webp: bright white), so they are taken
+   * out of the baked mesh by place (1-15 cm in front of the wall) and drawn on their own.
    */
-  async loadPart(dir: string, get: (rel: string) => Promise<ArrayBuffer>) {
+  private canteenLetters(root: THREE.Object3D) {
+    const box = new THREE.Box3(new THREE.Vector3(-152, 7.9, -82.5), new THREE.Vector3(-128, 9.4, -82.31));
+    const out: number[] = [], v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], c = new THREE.Vector3();
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.userData.baked !== 'tbaked_bldg' || !m.geometry.index) return;
+      const p = m.geometry.attributes.position, ix = m.geometry.index, keep: number[] = [];
+      for (let i = 0; i < ix.count; i += 3) {
+        for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, ix.getX(i + k)).applyMatrix4(m.matrixWorld);
+        c.copy(v[0]).add(v[1]).add(v[2]).divideScalar(3);
+        if (box.containsPoint(c)) for (const q of v) out.push(q.x, q.y, q.z);
+        else keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
+      }
+      if (keep.length < ix.count) m.geometry.setIndex(keep);
+    });
+    if (!out.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    g.computeVertexNormals();
+    // white fronts, the sides in their own shade: they stand out from the pale tiles as in the photo
+    const n = g.attributes.normal, col = new Float32Array(n.count * 3);
+    for (let i = 0; i < n.count; i++) col.fill(n.getZ(i) < -0.5 ? 1 : 0.22, i * 3, i * 3 + 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.9, 1.95), vertexColors: true }));
+    m.name = 'canteen_letters';
+    this.scene.add(m);
+  }
+
+  /** Takes the triangles whose middle lies in the box out of the collider pieces; returns them (null: none). */
+  private takeBox(geos: THREE.BufferGeometry[], box: THREE.Box3) {
+    const out: number[] = [];
+    const m = new THREE.Vector3();
+    geos.forEach((g, gi) => {
+      g.computeBoundingBox();
+      if (!g.boundingBox!.intersectsBox(box)) return;
+      const P = g.getAttribute('position').array;
+      const keep: number[] = [];
+      const n0 = out.length;
+      for (let i = 0; i < P.length; i += 9) {
+        m.set((P[i] + P[i + 3] + P[i + 6]) / 3, (P[i + 1] + P[i + 4] + P[i + 7]) / 3, (P[i + 2] + P[i + 5] + P[i + 8]) / 3);
+        const to = box.containsPoint(m) ? out : keep;
+        for (let k = 0; k < 9; k++) to.push(P[i + k]);
+      }
+      if (out.length === n0) return;
+      const r = new THREE.BufferGeometry();
+      r.setAttribute('position', new THREE.BufferAttribute(new Float32Array(keep), 3));
+      r.userData = g.userData;
+      geos[gi] = r;
+    });
+    if (!out.length) return null;
+    const t = new THREE.BufferGeometry();
+    t.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out), 3));
+    return t;
+  }
+
+  /**
+   * A model loaded after the start: the 教学楼 interior (assets/teach_in, baked on its own by
+   * bake_export.py --only teach_in; assets/canteen_in likewise). Added hidden; its own collider and doors join
+   * the campus ones. furniture: its vertex-baked parts (tables, stools, fittings) are not stepped onto.
+   */
+  async loadPart(dir: string, get: (rel: string) => Promise<ArrayBuffer>, furniture = false) {
     const draco = new DRACOLoader().setDecoderPath('./draco/');
     const loader = new GLTFLoader().setDRACOLoader(draco);
     const meta = await get(`${dir}/bake.json`).then((b) => JSON.parse(new TextDecoder().decode(b)));
@@ -121,21 +273,29 @@ export class World {
     root.visible = false;
     this.scene.add(root);
     const { staticGeos, doorObjs } = await this.prepare(root, meta, dir, get);
-    this.colliders.push({ mesh: this.mergeCollider(staticGeos), static: true });
+    const furn = furniture ? staticGeos.filter((g) => g.userData.vbaked) : [];
+    // (all of it in small steps with pauses between them, the search trees in a worker: the opening's button and the
+    // first steps at the gate stay smooth, owner 2026-12-22)
+    this.colliders.push({ mesh: await this.mergeColliderSoft(staticGeos.filter((g) => !furn.includes(g))), static: true });
+    if (furn.length) this.colliders.push({ mesh: await this.mergeColliderSoft(furn), furniture: true });
     const first = this.doors.length;
-    this.addDoors(doorObjs);
+    await this.addDoors(doorObjs);
+    await pause();
     if (!PERF_OFF) this.batchDoors(root, this.doors.slice(first));
-    if (!PERF_OFF) chunkMeshes(root, 24, 4, 20000);                 // (performance: by place and floor, pieces out of view skipped)
+    await pause();
+    if (!PERF_OFF) await chunkMeshes(root, 24, 4, 20000);                 // (performance: by place and floor, pieces out of view skipped)
     // piano benches (bake.json pianos: Blender x, y, z of the floor, the way the pianist faces): sit and play
     for (const c of (meta.pianos ?? []) as number[][]) {
       const dir = new THREE.Vector3(Math.cos(c[3]), 0, -Math.sin(c[3]));
       this.seats.push({ p: new THREE.Vector3(c[0], c[2], -c[1]), facing: Math.atan2(-dir.x, -dir.z), room: root, piano: true });
     }
-    for (const o of root.children) o.traverse((c) => {                  // textures to the GPU now
-      const m = (c as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
-      if (m?.map) this.renderer.initTexture(m.map);
-      if (m?.lightMap) this.renderer.initTexture(m.lightMap);
-    });
+    for (const c of (meta.seats ?? []) as number[][]) {                 // canteen seats: x, y, floor z, facing (Blender)
+      const d = new THREE.Vector3(Math.cos(c[3]), 0, -Math.sin(c[3]));
+      this.seats.push({ p: new THREE.Vector3(c[0], c[2], -c[1]), facing: Math.atan2(-d.x, -d.z), room: root });
+    }
+    await this.upload(root);
+    void this.lods?.add(root);
+    still(root);
     return root;
   }
 
@@ -164,16 +324,19 @@ export class World {
     const cols: Record<string, THREE.BufferGeometry[]> = {};
     for (const { k } of canon) { sets[k] = []; cols[k] = []; }
     const tc = new THREE.Vector3();
-    root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
+    const meshes: THREE.Mesh[] = [];
+    root.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+    const breathe = breather();
+    for (const m of meshes) {
+      await breathe();
       const g0 = m.geometry.index ? m.geometry : BufferGeometryUtils.mergeVertices(m.geometry);
       const g = g0.clone();
-      g.applyMatrix4(m.matrixWorld);
+      await place(g, m.matrixWorld, breathe);
       const pos = g.attributes.position, idx = g.index!;
       const out: Record<string, number[]> = {};
       for (const { k } of canon) out[k] = [];
       for (let i = 0; i < idx.count; i += 3) {
+        if (i % 6000 === 0) await breathe();
         const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
         tc.set((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3,
           (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3);
@@ -189,25 +352,23 @@ export class World {
         for (const [name, attr] of Object.entries(g.attributes)) gk.setAttribute(name, attr);
         gk.setIndex(out[k]);
         sets[k].push(new THREE.Mesh(gk, m.material));
-        const c = gk.toNonIndexed();
-        for (const name of Object.keys(c.attributes)) if (name !== 'position') c.deleteAttribute(name);
-        cols[k].push(c);
+        cols[k].push(await soup(gk, null, breathe));
+        await breathe();
       }
-    });
+    }
     const colGeo: Record<string, THREE.BufferGeometry | null> = {};
     const mid: Record<string, THREE.Vector3> = {};
     for (const { k } of canon) {
       colGeo[k] = cols[k].length ? BufferGeometryUtils.mergeGeometries(cols[k]) : null;
       if (colGeo[k]) {
-        (colGeo[k] as any).boundsTree = new MeshBVH(colGeo[k]!);
-        colGeo[k]!.computeBoundingBox();
+        (colGeo[k] as any).boundsTree = await treeFor(colGeo[k]!);
+        if (!colGeo[k]!.boundingBox) colGeo[k]!.computeBoundingBox();
         // the room's middle at floor level: medians, so a stray piece cannot move it
         const p = colGeo[k]!.attributes.position;
-        const xs: number[] = [], ys: number[] = [], zs: number[] = [];
-        for (let i = 0; i < p.count; i += 7) { xs.push(p.getX(i)); ys.push(p.getY(i)); zs.push(p.getZ(i)); }
-        const med = (a: number[]) => a.sort((u, w) => u - w)[a.length >> 1];
-        const lo = (a: number[]) => a.sort((u, w) => u - w)[Math.floor(a.length * 0.02)];
-        mid[k] = new THREE.Vector3(med(xs), lo(ys), med(zs));
+        const n = Math.ceil(p.count / 7), q = [0, 1, 2].map(() => new Float32Array(n));
+        for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) q[a][i] = p.getComponent(i * 7, a);
+        for (const a of q) { await breathe(); a.sort(); }
+        mid[k] = new THREE.Vector3(q[0][n >> 1], q[1][Math.floor(n * 0.02)], q[2][n >> 1]);
       }
     }
     const all = new THREE.Group();
@@ -234,11 +395,9 @@ export class World {
       }
     }
     this.scene.add(all);
-    for (const { k } of canon) for (const m of sets[k]) {        // textures to the GPU now
-      const mat = m.material as THREE.MeshBasicMaterial;
-      if (mat.map) this.renderer.initTexture(mat.map);
-      if (mat.lightMap) this.renderer.initTexture(mat.lightMap);
-    }
+    await this.upload(all);
+    void this.lods?.add(all);
+    still(all);
     return all;
   }
 
@@ -251,9 +410,7 @@ export class World {
     const lmFiles: Record<string, string> = meta.lightMaps ?? (meta.lightMap ? { lbaked_light: meta.lightMap } : {});
     const lightMaps = new Map<string, THREE.Texture>();
     await Promise.all(Object.entries(lmFiles).map(async ([obj, file]) => {
-      const src = URL.createObjectURL(new Blob([await get(`${dir}/${file}`)], { type: 'image/webp' }));
-      const t = await new THREE.TextureLoader().loadAsync(src);
-      URL.revokeObjectURL(src);
+      const t = await picture(new Blob([await get(`${dir}/${file}`)], { type: 'image/webp' }));
       t.flipY = false;
       t.colorSpace = THREE.SRGBColorSpace;
       t.channel = 1;
@@ -271,9 +428,11 @@ export class World {
 
     const staticGeos: THREE.BufferGeometry[] = [];
     const doorObjs: THREE.Mesh[] = [];
-    root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
+    const meshes: THREE.Mesh[] = [];
+    root.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+    const breathe = breather();
+    for (const mesh of meshes) {
+      await breathe();
       const src = mesh.material as THREE.MeshStandardMaterial;
       const name = src.name || '';
       mesh.userData.baked = name;                    // the material's bake name (main.ts: polished floors)
@@ -302,6 +461,22 @@ export class World {
         mesh.material = new THREE.MeshStandardMaterial({
           color: 0xcfe0dc, roughness: 0.05, metalness: 0.0, transparent: true, opacity: 0.22,
           envMapIntensity: 1.5, depthWrite: false,
+        });
+        mesh.renderOrder = 2;
+      } else if (name.startsWith('chainlink')) {
+        // woven wire fence by the basketball courts: one see-through sheet (alpha = how much wire covers a
+        // pixel, so it fades to a thin veil in the distance instead of flickering)
+        const map = src.map;
+        if (map) map.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+        mesh.material = new THREE.MeshBasicMaterial({
+          map, color: new THREE.Color(1.5, 1.5, 1.5), transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
+        });
+        mesh.renderOrder = 1;
+      } else if (name.startsWith('water_bottle')) {
+        // the guard house's water bottle. Never the exported material: it refracts (transmission), and for that three.js
+        // draws the whole campus a second time whenever this one bottle is in the view's cone (twice more in the mirror)
+        mesh.material = new THREE.MeshStandardMaterial({
+          color: 0x7cb3e7, roughness: 0.1, metalness: 0, transparent: true, opacity: 0.55, envMapIntensity: 2, depthWrite: false,
         });
         mesh.renderOrder = 2;
       } else if (name.startsWith('dome_metal')) {
@@ -333,14 +508,12 @@ export class World {
         });
       }
       const isDoor = this.doorRoot(mesh) !== null;
-      if (isDoor) { doorObjs.push(mesh); return; }
-      if (/cable/i.test(name)) return; // overhead wires: no collision
-      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-      for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
-      g.morphAttributes = {};
-      g.applyMatrix4(mesh.matrixWorld);
+      if (isDoor) { doorObjs.push(mesh); continue; }
+      if (/cable/i.test(name)) continue; // overhead wires: no collision
+      const g = await soup(mesh.geometry, mesh.matrixWorld, breathe);
+      g.userData.vbaked = name.startsWith('vbaked');
       staticGeos.push(g);
-    });
+    }
 
     return { staticGeos, doorObjs };
   }
@@ -354,11 +527,57 @@ export class World {
     return m;
   }
 
-  private addDoors(doorObjs: THREE.Mesh[]) {
+  /** The same, off the page's thread (loadPart: the game is already there). */
+  private async mergeColliderSoft(geos: THREE.BufferGeometry[]) {
+    await pause();
+    const merged = BufferGeometryUtils.mergeGeometries(geos);
+    (merged as any).boundsTree = await treeFor(merged);
+    const m = new THREE.Mesh(merged);
+    m.visible = false;
+    return m;
+  }
+
+  /** Textures to the graphics card now, one at a time. */
+  private async upload(root: THREE.Object3D) {
+    await this.packer?.packAll(root);
+    const all = new Set<THREE.Texture>();
+    root.traverse((c) => {
+      const m = (c as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+      if (m?.map) all.add(m.map);
+      if (m?.lightMap) all.add(m.lightMap);
+    });
+    for (const t of all) { await sendTexture(this.renderer, t); freeImage(t); await pause(); }
+    // the models too, one at a time (drawn once into a single pixel): all at once on the first step into the building was a hitch
+    const rt = new THREE.WebGLRenderTarget(1, 1), s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(), seen = new Set<THREE.BufferGeometry>();
+    const mat = new THREE.MeshBasicMaterial(), m = new THREE.Mesh(new THREE.BufferGeometry(), mat);
+    m.frustumCulled = false;
+    s.add(m);
+    const list: THREE.Mesh[] = [];
+    root.traverse((o) => { if ((o as THREE.Mesh).isMesh) list.push(o as THREE.Mesh); });
+    const breathe = breather();
+    for (const o of list) {
+      const b = o as unknown as THREE.BatchedMesh;
+      if (b.isBatchedMesh) { const ball = new THREE.Sphere(); for (let i = 0; i < b.instanceCount; i++) b.getBoundingSphereAt(b.getGeometryIdAt(i), ball); }
+      if (seen.has(o.geometry) || !o.geometry.attributes.position) continue;
+      seen.add(o.geometry);
+      await bounds(o.geometry, breathe);
+      m.geometry = o.geometry;
+      const was = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(rt);
+      this.renderer.render(s, cam);
+      this.renderer.setRenderTarget(was);
+      await pause();
+    }
+    rt.dispose(); mat.dispose();
+  }
+
+  private async addDoors(doorObjs: THREE.Mesh[]) {
+    const breathe = breather();
     // interactive doors: each door node gets its own BVH in local space
     const seen = new Set<THREE.Object3D>();
     for (const m of doorObjs) {
       const node = this.doorRoot(m)!;
+      await breathe();
       if (node.name.includes('curtain')) continue;   // door curtains (toilets): soft, one walks through them
       const g = m.geometry;
       (g as any).boundsTree = new MeshBVH(g);
@@ -368,9 +587,9 @@ export class World {
       const swingDeg = Number(node.userData.door_swing ?? 85);
       const box = new THREE.Box3().setFromObject(node);
       const n = node.name;
-      const label = n.startsWith('door_teach') ? '玻璃门'
+      const label = n.startsWith('door_teach') || n.startsWith('door_canteen') ? '玻璃门'
         : n.startsWith('door_tin_stair') || n.startsWith('door_tin_es') || /^door_tin_w[0-3]_/.test(n) ? '防火门'
-        : n.startsWith('door_tin_wcs') ? '隔间门' : n.startsWith('door_tin_east') ? '铁门'
+        : n.startsWith('door_tin_wcs') ? '隔间门' : n.startsWith('door_tin_roof') ? '楼顶门' : n.startsWith('door_tin_east') ? '铁门'
         : n.startsWith('door_tin') ? '教室门' : '铁门';
       // the fire doors of the stairs and corridor ends stand open (owner 2026-12-21); E still shuts them
       const open = label === '防火门' ? 1 : 0;

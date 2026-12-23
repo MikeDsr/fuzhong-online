@@ -37,7 +37,7 @@ OUT = os.path.abspath(arg('--out', 'web/public/assets/gate'))
 # web/public/assets/teach_in): the web loads it after the campus and draws it only near the building.
 # The campus run leaves it out (it stays in the scene for the light, but is neither baked nor exported).
 ONLY = arg('--only', '')
-SEPARATE = ('teach_in', 'teach_cls')    # collection name prefixes baked on their own (teach_cls_s, teach_cls_n, ...)
+SEPARATE = ('teach_in', 'teach_cls', 'canteen_in')    # collection name prefixes baked on their own (teach_cls_s, teach_cls_n, ...)
 
 
 def in_part(c):
@@ -53,9 +53,9 @@ if ONLY:
 DROP_PREFIX = ('cedar_', 'bush_')                 # old placeholder trees (gate scene); campus trees are
                                                   # collection instances: they shade the bake, and the
                                                   # web draws them from assets/trees (instanced)
-LIVE_MATS = {'clear_glass', 'cable', 'glass_dark', 'glass_navy', 'water_bottle',
+LIVE_MATS = {'clear_glass', 'chainlink', 'cable', 'glass_dark', 'glass_navy', 'water_bottle',
              'dome_metal', 'gold_leaf', 'school_badge',
-             'led_screen', 'led_sign', 'led_sign_blank', 'door_label'}                    # 教学楼 interior: lit screens, shown unlit at full brightness   # shiny/metal or image-textured: lit live
+             'led_screen', 'led_sign', 'led_sign_blank', 'led_canteen', 'door_label'}                    # 教学楼 interior: lit screens, shown unlit at full brightness   # shiny/metal or image-textured: lit live
 DENSE_KEYS = ('_tiles', '_wadang', '_hips', '_ridge', '_rafters', 'lattice', 'door_', 'ped_gate',
               'retract_gate', 'stone_balls', 'cone_', 'furniture', 'details', 'house_number',
               'plaque_text', '_txt', 'guard_glass', 'guard_door',
@@ -63,7 +63,9 @@ DENSE_KEYS = ('_tiles', '_wadang', '_hips', '_ridge', '_rafters', 'lattice', 'do
               'fence_', '_truss', '_rails', 'street_lamps', 'flagpoles', 'pingpong', 'garden_benches',
               'balustrade', 'court_gear', 'court_lines', 'garden_fence', 'tap_', 'space_frame', 'lanterns', 'nanmen_retract',
               'pavilion_roof', '_ribs', 'lane_furniture', 'pavilion_couplets', 'pond_lotus',
-              'teach_in_fixtures', 'teach_in_slogan', 'teach_in_wall_', 'teach_cls_')
+              'teach_in_fixtures', 'teach_in_slogan', 'teach_in_wall_', 'teach_cls_',
+              'canteen_in_fixtures', 'canteen_in_slogan')
+SPLIT_KEYS = ('canteen_terrace_rails', 'canteen_pipe_rails', 'fence_court_posts')    # campus: see bake_vertex
 # (court_pads are large flat quads: a per-vertex bake leaves them black, so they go into the atlas;
 #  ground_far gets its own atlas, see GROUPS)
 GROUPS = [   # texture-bake groups: (name, predicate) — one atlas each
@@ -79,6 +81,7 @@ GROUPS = [   # texture-bake groups: (name, predicate) — one atlas each
     ('ground', lambda o: o['src_coll'] == 'campus_ground'),
     ('teach_in_rooms', lambda o: o['src_coll'] == 'teach_in' and o['src'].startswith('teach_in_room')),
     ('teach_in', lambda o: o['src_coll'] == 'teach_in'),     # 教学楼 interior (--only teach_in)
+    ('canteen_in', lambda o: o['src_coll'] == 'canteen_in'), # 餐厅 interior (--only canteen_in)
     ('env', lambda o: True),
 ]
 
@@ -102,6 +105,11 @@ def select_only(objs):
 if not ONLY:     # the interior's lamps light the interior bakes only: the campus bake stays as it was
     for o in sc.objects:
         if o.type == 'LIGHT' and o.name.startswith(SEPARATE):
+            o.hide_render = True
+else:            # and each interior's bake sees only its own building's lamps
+    mine = 'canteen_' if ONLY.startswith('canteen_') else 'teach_'
+    for o in sc.objects:
+        if o.type == 'LIGHT' and o.name.startswith(SEPARATE) and not o.name.startswith(mine):
             o.hide_render = True
 for o in list(sc.objects):
     if o.name.startswith(DROP_PREFIX):
@@ -306,6 +314,22 @@ def bake_vertex(objs):
                 bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
             bm.to_mesh(o.data)
             bm.free()
+    else:
+        # long thin bars whose ends sit inside posts or against walls: only their end corners were sampled, so the
+        # whole bar came out black
+        import bmesh
+        for o in objs:
+            if not o.get('src', o.name).startswith(SPLIT_KEYS):
+                continue
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            for _ in range(7):
+                long = [e for e in bm.edges if e.calc_length() > (0.6 if 'fence' in o.get('src', o.name) else 0.3)]
+                if not long:
+                    break
+                bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
+            bm.to_mesh(o.data)
+            bm.free()
     for o in objs:
         me = o.data
         for a in list(me.color_attributes):
@@ -461,5 +485,7 @@ with open(os.path.join(OUT, 'bake.json'), 'w') as f:
         meta['boxes'] = json.loads(sc.get('teach_boxes', '{}'))    # each variant's room box (web: which is which)
     if ONLY == 'teach_in' and sc.get('teach_pianos'):          # the piano bench(es): [x, y, z, facing] (web: play)
         meta['pianos'] = json.loads(sc['teach_pianos'])
+    if ONLY == 'canteen_in' and sc.get('canteen_seats'):       # the hall's seats: [x, y, z, facing] (web: sit)
+        meta['seats'] = json.loads(sc['canteen_seats'])
     json.dump(meta, f)
 log(f'exported {glb} ({os.path.getsize(glb) / 1e6:.1f} MB, {tris} tris) in {time.time() - t0:.0f}s total')

@@ -64,8 +64,21 @@ export class Downloads {
     this.onBytes(n, this.total);
   }
 
+  /**
+   * The opening's own pictures first (1.3 MB; on a slow line they stood in the queue behind the whole campus and the loading page
+   * stayed empty): until release() only a few campus files at a time, and those of low priority.
+   */
+  private room = 3;
+  private queue: (() => void)[] = [];
+  release() { this.room = Infinity; for (const go of this.queue.splice(0)) go(); }
+
   private async fetch(rel: string): Promise<ArrayBuffer> {
-    const res = await fetch(this.url(rel));
+    if (this.room > 0) this.room--; else await new Promise<void>((go) => this.queue.push(go));
+    try { return await this.load(rel); } finally { const next = this.queue.shift(); if (next) next(); else this.room++; }
+  }
+
+  private async load(rel: string): Promise<ArrayBuffer> {
+    const res = await fetch(this.url(rel), { priority: 'low' });
     if (!res.ok || !res.body) throw new Error(`${rel}: HTTP ${res.status}`);
     const reader = res.body.getReader();
     const parts: Uint8Array[] = [];

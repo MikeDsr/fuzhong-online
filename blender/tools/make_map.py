@@ -26,7 +26,7 @@ def polys(items):
 
 sy = S['street_y']
 (a, b), (c, d) = S['south_road']['red_line'], S['south_road']['far_edge']
-TREE_R = {'broad': 4.0, 'ginkgo': 2.8, 'cedar': 3.6, 'shrub': 0.8, 'broadw': 4.0, 'bamboo': 1.0}
+TREE_R = {'broad': 4.0, 'ginkgo': 2.8, 'cedar': 3.6, 'shrub': 0.8, 'broadw': 4.0, 'bamboo': 1.0, 'cherry': 2.4}
 data = {
     'boundary': r(S['boundary']),
     'streets': [r([(-260, sy['far_edge']), (220, sy['far_edge']), (220, sy['red_line']), (-260, sy['red_line'])]),

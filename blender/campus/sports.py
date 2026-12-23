@@ -52,6 +52,8 @@ def build(M, C):
     tables(C)
     garden_pieces(C)
     courts(C)
+    import court_edges
+    court_edges.build(C)                                 # wire fence on the drop, printed boards on the east side
 
 
 def apron(C):

@@ -319,17 +319,24 @@ export class Player {
    * its bounding sphere comes within the capsule's reach plus this frame's move and a wide margin (steps, probes
    * ahead, snapping down), so the result is the same as testing them all.
    */
+  private balls = new Map<Collider, number[]>();
   private nearby(colliders: Collider[], move: number) {
     const out = this.near;
     out.length = 0;
     const cx = this.pos.x, cy = this.pos.y + HEIGHT / 2, cz = this.pos.z;
     const reach = HEIGHT / 2 + RADIUS + move + 3;
     for (const c of colliders) {
-      const g = c.mesh.geometry;
-      if (!g.boundingSphere) g.computeBoundingSphere();
-      const s = this.sph.copy(g.boundingSphere!).applyMatrix4(c.mesh.matrixWorld);
-      const d = Math.hypot(s.center.x - cx, s.center.y - cy, s.center.z - cz);
-      if (d < s.radius + reach) out.push(c);
+      // where it is: worked out again only after it has moved (about 900 of them, nearly all still)
+      const e = c.mesh.matrixWorld.elements;
+      let b = this.balls.get(c);
+      if (!b || b[4] !== e[0] || b[5] !== e[2] || b[6] !== e[12] || b[7] !== e[13] || b[8] !== e[14]) {
+        const g = c.mesh.geometry;
+        if (!g.boundingSphere) g.computeBoundingSphere();
+        const s = this.sph.copy(g.boundingSphere!).applyMatrix4(c.mesh.matrixWorld);
+        this.balls.set(c, b = [s.center.x, s.center.y, s.center.z, s.radius, e[0], e[2], e[12], e[13], e[14]]);
+      }
+      const dx = b[0] - cx, dy = b[1] - cy, dz = b[2] - cz, r = b[3] + reach;
+      if (dx * dx + dy * dy + dz * dz < r * r) out.push(c);
     }
     return out;
   }

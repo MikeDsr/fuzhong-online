@@ -9,6 +9,9 @@ import { Downloads, registerServiceWorker } from './loader';
 import { loadProfile, saveProfile } from './profile';
 import { Adaptive, TIER_NAME, TierWatch, chooseTier, probeGpu, tierCfg } from './tier';
 import { FloorReflection } from './reflect';
+import { TexPacker, freeImage } from './texpack';
+import { breather, frameDrawn } from './pace';
+import { LOD, Lods } from './lod';
 import { LocalAccounts } from './account';
 import { Panel } from './panel';
 import { Nav } from './npc/nav';
@@ -17,7 +20,8 @@ import { Hoops } from './mini/hoops';
 import { Rally } from './mini/rally';
 import { Pong } from './mini/pong';
 import { Piano } from './piano';
-import { Perf } from './perf';
+import { Intro } from './intro';
+import { PERF_OFF, Perf } from './perf';
 import type { Seat } from './world';
 import type { MeetHooks } from './mini/common';
 import { EVENTS, LocalBoard, addMeet, boardEntry, eventPoints, fmt, loadGrowth, type EventKey, type MeetRecord } from './growth';
@@ -46,6 +50,7 @@ if (isTouch) {
   if (ios && !(navigator as any).standalone && !matchMedia('(display-mode: standalone)').matches) $('ios-tip').classList.remove('hidden');
 }
 
+const intro = new Intro();               // the loading page and the way in (src/intro.ts)
 const canvas = $('game') as HTMLCanvasElement;
 // quality tier (src/tier.ts): 高 = v1.2 as it was; 中 / 低 lighter for integrated graphics and phones
 const profile = loadProfile();
@@ -57,6 +62,9 @@ const renderer = new THREE.WebGLRenderer({
   // thin layers (glass on walls, lines on the track) must not flicker at distance (低: off, see tier.ts)
   logarithmicDepthBuffer: tier.logDepth,
 });
+// the system took the graphics card away (a sleeping laptop, a phone short of memory): the pictures are only on the card, so
+// the page starts again (from the menu, not the opening)
+canvas.addEventListener('webglcontextlost', () => { setTimeout(() => location.reload(), 500); });
 renderer.setPixelRatio(Math.min(devicePixelRatio, tier.maxRatio));     // 高: min(dpr, phone 1.5 / computer 2), as before
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -71,6 +79,8 @@ addEventListener('resize', () => {
 });
 
 const world = new World(renderer);
+if (tier.pack && !PERF_OFF) { const p = new TexPacker(renderer); if (p.kind) world.packer = p; }
+if (!PERF_OFF) { LOD.px = tier.lodPx; world.lods = new Lods(renderer, world.scene); }
 const perf = new Perf(renderer);           // ?perf=1: frame costs (src/perf.ts)
 const input = new Input(canvas);
 
@@ -78,7 +88,7 @@ const input = new Input(canvas);
 // (Blender (x, y, z) -> three (x, z, -y); the gate's street side is Blender -Y = three +Z.)
 const minimap = new Minimap();
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyM' && input.enabled) minimap.toggle();
+  if (e.code === 'KeyM' && input.enabled && !piano.active) minimap.toggle();     // (at the piano M is a note)
 });
 const player = new Player(world.scene, new THREE.Vector3(-1.2, 0.2, 11), 0, profile.look);
 
@@ -88,17 +98,26 @@ const piano = new Piano($('piano'));
 let skipPause = false;
 input.capture = (e, down) => piano.key(e, down);
 piano.onLeave = () => leavePiano();
+/** Nothing of the game gets in the way of playing (owner 2026-12-22): the maps, the stick and the round
+ * buttons are put away (style.css body.at-piano). */
+function atPiano(on: boolean) {
+  document.body.classList.toggle('at-piano', on);
+  input.setStick(!on);
+  if (on) minimap.toggle(false);
+}
 function sitPiano(s: Seat) {
   player.sit(s);
   player.yaw = s.facing;
   player.pitch = -0.42;
   player.hands = piano.hands;
   input.clearKeys();
+  atPiano(true);
   piano.open();
   if (!isTouch && document.pointerLockElement) { skipPause = true; document.exitPointerLock(); }
 }
 function leavePiano(relock = true) {
   piano.close();
+  atPiano(false);
   player.stand();
   input.clearKeys();
   if (relock && input.enabled && !isTouch) input.lock();
@@ -107,7 +126,28 @@ player.sens = profile.sens;
 const applySettings = () => { $('fps').classList.toggle('hidden', !profile.showFps); };
 applySettings();
 
+/**
+ * The menu (its 角色 page, with the figure) and the HUD, really opened once behind the opaque loading page: the first time they
+ * are shown the browser builds the drawing programs for them, and everything on the graphics card waits (0.4-1 s, just as the
+ * menu came up at the gate). Showing the elements without opening the page did not do.
+ */
+function paintUnseen() {
+  const hud = $('hud').classList.contains('hidden');
+  for (const e of [$('panel'), $('hud')]) e.inert = true;
+  $('hud').classList.remove('hidden');
+  panel.open('role');
+  let open = true;
+  return () => {
+    if (!open) return;                                   // (once: by then the menu may be open in earnest)
+    open = false;
+    panel.close();
+    $('hud').classList.toggle('hidden', hud);
+    for (const e of [$('panel'), $('hud')]) e.inert = false;
+  };
+}
+
 async function boot() {
+  const painted = paintUnseen();
   // one bar for everything: 0-90 % = bytes downloaded over all files (manifest.json has their real
   // sizes), the rest = unpacking the models and preparing the scene
   let shown = 0;
@@ -122,7 +162,9 @@ async function boot() {
     if (loaded < total) progress(0.9 * loaded / total, `正在下载校园 ${mb(loaded)} / ${mb(total)} MB`);
   }, quality.tier);
   const get = (rel: string) => dl.get(rel);
+  await intro.first;                                    // the book's first page before the big files (at most 6 s)
   dl.startAll();
+  void intro.all.then(() => dl.release());
   const campus = dl.manifest.scene === 'campus';
   const scene = world.load(campus ? 'assets/campus' : 'assets/gate', get, (s) => {
     if (s === 'decode') progress(0.9, '正在展开校园模型…');
@@ -133,11 +175,11 @@ async function boot() {
     const map = minimap.load(dl.json('assets/campus/map.json')).catch(() => {});
     await scene;
     progress(0.95, '正在种树…');
-    await Promise.all([loadTrees(world.scene, world.colliders, get), map]);
+    await Promise.all([loadTrees(world.scene, world.colliders, get, world.lods), map]);
     grass = new Grass(renderer, world.scene, tier.grass);
     // NPCs: they need the walkable grid; without it (an old bake) the campus is simply empty
     if (!/[?&]npc=0/.test(location.search)) {          // (?npc=0: an empty campus, for screenshot checks)
-      try { crowd = new Crowd(world.scene, await Nav.load(get)); } catch (e) { console.warn('no NPCs:', e); }
+      try { crowd = new Crowd(world.scene, await Nav.load(get), world.lods); } catch (e) { console.warn('no NPCs:', e); }
     }
   } else {
     await scene;
@@ -147,22 +189,45 @@ async function boot() {
   if (tier.skyCube) world.bakeSky(tier.skyCube);
   // every texture to the graphics card now, not the first time it comes into view (that was a hitch
   // each time a new part of the campus turned up)
+  const sent = new Set<THREE.Texture>();
   world.scene.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
     for (const mm of Array.isArray(m) ? m : m ? [m] : []) {
       for (const k of ['map', 'lightMap', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap'] as const) {
         const t = (mm as unknown as Record<string, THREE.Texture | null>)[k];
-        if (t?.isTexture) renderer.initTexture(t);
+        if (t?.isTexture) { renderer.initTexture(t); sent.add(t); }
       }
     }
   });
-  renderer.compile(world.scene, camera);
+  for (const t of sent) freeImage(t);                    // (their decoded pictures: up to 2 GB of memory)
+  // the shaders, and a few frames drawn behind the opening: the first frame waits for every one of them (2-3 s), and that
+  // wait used to come just as one stood at the gate (owner 2026-12-22)
+  await Promise.race([shaders(world.scene), new Promise((r) => setTimeout(r, 8000))]);
+  ready = true;
+  await frames(4);
+  painted();
+  // and once more now that the campus is drawn: what the blur behind the menu needs is only made then
+  const again = paintUnseen();
+  setTimeout(again, 1200);
   progress(1, '欢迎回来');
   dl.pruneCache();
-  $('loading').classList.add('hidden');
-  // straight to 角色: log in, register, or go in as a guest (the start card is no longer shown)
+  if (campus) for (const rel of Object.keys(dl.manifest.later ?? {})) void dl.get(rel).catch(() => {});
+  void frames(2).then(() => interiors(campus, dl));
+  // the opening: bell, blackboard, the gate in chalk (skippable; once per tab)
+  await intro.finish(() => { renderer.render(world.scene, camera); return renderer.domElement; });
+  again();
+  // then 角色: log in, register, or go in as a guest (the start card is no longer shown)
   pause('role');
-  ready = true;
+}
+
+/** After n frames of the game (or, in a page nobody looks at, some time). */
+async function frames(n: number) {
+  for (let i = 0; i < n; i++) await Promise.race([new Promise((r) => requestAnimationFrame(r)), new Promise((r) => setTimeout(r, 400))]);
+}
+
+/** The interiors, while the opening still plays (its thread does not mind; done later it stuttered at the gate, owner 2026-12-22). */
+async function interiors(campus: boolean, dl: Downloads) {
+  const get = (rel: string) => dl.get(rel);
   // the 教学楼 interior: after the start, in the background (it is drawn only near the building)
   if (campus && dl.has('assets/teach_in/scene.glb')) {
     world.loadPart('assets/teach_in', get).then((r) => {
@@ -174,14 +239,49 @@ async function boot() {
         if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'marble' ? 0.6 : k === 'floor_beige' ? 0.28 : 0.45);
       });
       // its shaders now, in the background (else the first step into the building stalls while they compile)
-      renderer.compileAsync(r, camera, world.scene).catch(() => {});
+      shaders(r);
       // the classrooms' furniture, copied into every room (small; loads while the player walks over)
       if (dl.has('assets/teach_cls/scene.glb')) {
-        world.loadRooms('assets/teach_cls', get).then((g) => { rooms = g; renderer.compileAsync(g, camera, world.scene).catch(() => {}); })
+        world.loadRooms('assets/teach_cls', get).then((g) => { rooms = g; shaders(g); })
           .catch((e) => console.warn('classroom furniture not loaded:', e));
       }
-    }).catch((e) => console.warn('teaching building interior not loaded:', e));
+    }).catch((e) => console.warn('teaching building interior not loaded:', e))
+      // then the 餐厅 interior (after the teaching building's, so the two do not compete for the line)
+      .then(() => dl.has('assets/canteen_in/scene.glb') ? world.loadPart('assets/canteen_in', get, true) : null)
+      .then((r) => {
+        if (!r) return;
+        canteen = r;
+        r.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh && /lbaked_cin_floor/.test(String(m.userData?.baked ?? ''))) refl.patch(m.material as THREE.MeshBasicMaterial, 0.75);
+        });
+        shaders(r);
+      }).catch((e) => console.warn('canteen interior not loaded:', e));
   }
+}
+/**
+ * The shaders of a part, in the background, and those the floor mirror needs for it (it draws into a texture: other programs).
+ * Made when the floor first came into view they stopped the first step into a building for over a second. The campus and the
+ * people, which the mirror shows too, are done in boot(), before the button; here only the part itself, else it stutters at the gate.
+ */
+async function shaders(part: THREE.Object3D) {
+  const all: Promise<unknown>[] = [], seen = new Set<string>(), one: THREE.Object3D[] = [];
+  if (part === world.scene) one.push(part);
+  else part.traverse((o) => {                            // one mesh for each material, a few at a time: the game may be on already
+    const m = o as THREE.Mesh, k = m.isMesh && !Array.isArray(m.material) ? m.material.uuid + !!(m as unknown as THREE.BatchedMesh).isBatchedMesh : '';
+    if (k && !seen.has(k)) { seen.add(k); one.push(m); }
+  });
+  const breathe = breather();
+  for (const o of one) {
+    await breathe();
+    all.push(renderer.compileAsync(o, camera, world.scene).catch(() => {}));
+    if (tier.tier === 'low') continue;                   // (no mirror there)
+    const was = renderer.getRenderTarget();
+    renderer.setRenderTarget(refl.rt);
+    all.push(renderer.compileAsync(o, camera, world.scene).catch(() => {}));
+    renderer.setRenderTarget(was);
+  }
+  await Promise.all(all);
 }
 let ready = false;
 let grass: Grass | null = null;
@@ -189,6 +289,7 @@ let crowd: Crowd | null = null;
 let mini: Hoops | Rally | Pong | null = null;    // a minigame in progress
 let interior: THREE.Object3D | null = null;       // 教学楼 interior (assets/teach_in), loaded after the start
 let rooms: THREE.Object3D | null = null;          // its classrooms' furniture (assets/teach_cls)
+let canteen: THREE.Object3D | null = null;        // 餐厅 interior (assets/canteen_in)
 const refl = new FloorReflection(renderer, 0.5);  // mirror for the interior's polished floors (not on 低)
 let groundY = 0;
 let indoor = 0;                                   // 0 outside .. 1 inside the teaching building (eased)
@@ -197,14 +298,19 @@ const BASE_EXPOSURE = renderer.toneMappingExposure;
 /**
  * The 教学楼 interior is drawn only near the building (outside, its windows are opaque glass); inside,
  * the view brightens like eyes getting used to a room (the interior bake is darker than the street).
+ * p: where one plays (in a minigame its court, not where the player was left). A jump there or back (a minigame
+ * started from the menu indoors) sets the light at once: outdoors it must look the same wherever one came from.
  */
-function updateInterior(dt: number) {
-  if (!interior) return;
+const lightAt = new THREE.Vector3(Infinity, 0, 0);
+function updateInterior(dt: number, p: THREE.Vector3) {
+  if (!interior && !canteen) return;
+  const jumped = !(lightAt.distanceTo(p) < 8);
+  lightAt.copy(p);
+  const inCanteen = updateCanteen(p);
   const near = (v: THREE.Vector3) => v.x > 6 && v.x < 126 && -v.z > 80 && -v.z < 124 && v.y < 30;
-  const p = player.pos;
-  interior.visible = near(p) || near(camera.position);
+  if (interior) interior.visible = near(p) || near(camera.position);
   if (rooms) {
-    rooms.visible = interior.visible;
+    rooms.visible = !!interior?.visible;
     // each classroom's furniture only on the player's floor and within 30 m (seen through the doors and the
     // high corridor windows); a shared copy, so showing or hiding it costs nothing
     if (rooms.visible) for (const g of rooms.children) {
@@ -214,19 +320,36 @@ function updateInterior(dt: number) {
   }
   // in the 教学楼 (its towers, the stair tower and the 4F block through the 连廊 too; not the road under that block)
   const bx = p.x, by = -p.z;
-  const inside = p.y < 26 && ((bx > 12.7 && bx < 85.5 && by > 91.75 && by < 112.1) ||
+  // (at the 6F level only the centre block and the towers are rooms: beside them one stands on the 5F wings' roofs)
+  const onRoof = p.y > 19.2 && ((bx > 22.7 && bx < 40.1) || (bx > 58.14 && bx < 75.54) || (bx <= 22.7 && by > 104));
+  const inside = !onRoof && p.y < 26 && ((bx > 12.7 && bx < 85.5 && by > 91.75 && by < 112.1) ||
     (bx > 15.05 && bx < 22.7 && by > 86.6 && by < 104) || (bx > 75.54 && bx < 83.19 && by > 86.6 && by < 111.9) ||
     (bx > 10.2 && bx < 12.7 && by > 96 && by < 100.85) ||
     (bx > 85.5 && bx < 121.7 && by > 95.1 && by < 114.7 && (p.y > 8.2 || bx < 88.5 || bx > 99)) ||
     (bx > 112.7 && bx < 121.7 && by > 86.6 && by < 114.7));
-  indoor += ((inside ? 1 : 0) - indoor) * Math.min(1, dt * 1.2);
-  renderer.toneMappingExposure = BASE_EXPOSURE * (1 + 2.0 * indoor);
+  if (inside || inCanteen) gain = inCanteen ? CANTEEN_GAIN : 2.0;
+  indoor += ((inside || inCanteen ? 1 : 0) - indoor) * (jumped ? 1 : Math.min(1, dt * 1.2));
+  renderer.toneMappingExposure = BASE_EXPOSURE * (1 + gain * indoor);
+}
+let gain = 2.0;                                   // how much brighter the view gets inside (教学楼 2.0)
+const CANTEEN_GAIN = 2.0;
+
+/** The 餐厅 interior: drawn near the building (seen through the glass doors and the windows from inside only);
+ * returns whether p is inside (three halls; the roof terrace is outside). Blender: x -164..-109, y 53..100. */
+function updateCanteen(p: THREE.Vector3) {
+  if (!canteen) return false;
+  const near = (v: THREE.Vector3) => v.x > -168 && v.x < -105 && -v.z > 48 && -v.z < 112 && v.y > -4 && v.y < 24;
+  canteen.visible = near(p) || near(camera.position);
+  const x = p.x, y = -p.z;
+  return (p.y > 0.3 && p.y < 8.3 && x > -161 && x < -125.4 && y > 59 && y < 82.1) ||
+    (p.y >= 8.3 && p.y < 12.6 && ((x > -151 && x < -124 && y > 59 && y < 68.65) || (x > -141.7 && x < -124 && y > 59 && y < 82.1) || (x >= -125.2 && x < -112.7 && y > 56.5 && y < 81.9)));
 }
 
 // ---- playing / menu. The menu opens on Tab, on Esc (the browser frees the mouse; we follow it), on ≡
 // (phones) and from 选择角色 on the start card; 继续游戏, Tab, Esc or a click beside the card closes it.
 let pausedAt = 0;
 function start() {
+  intro.quiet();
   panel.close();
   $('start').classList.add('hidden');
   $('hud').classList.remove('hidden');
@@ -317,7 +440,7 @@ input.onPause = () => {
 };
 
 addEventListener('keydown', (e) => {
-  if (!ready) return;
+  if (!ready || intro.running) return;
   // the 成绩单 picture over the menu: Esc / Tab close just the picture
   if ((e.code === 'Escape' || e.code === 'Tab') && !$('sheet').classList.contains('hidden')) {
     e.preventDefault();
@@ -355,6 +478,7 @@ function stepDown() {
   if (quality.tier === 'high') {
     tier = tierCfg('mid');
     quality.tier = quality.autoTier = 'mid';
+    LOD.px = tier.lodPx;
     renderer.setPixelRatio(Math.min(devicePixelRatio, tier.maxRatio));
     renderer.setSize(innerWidth, innerHeight);
     adaptive = new Adaptive(renderer, renderer.getPixelRatio(), Math.min(devicePixelRatio, tier.minRatio));
@@ -374,7 +498,8 @@ let fpsAcc = 0, fpsN = 0;
 renderer.setAnimationLoop(() => {
   const raw = clock.getDelta();
   const dt = Math.min(raw, 0.1);
-  if (!ready) return;
+  if (!ready || intro.covers) return;                    // (behind the opening nobody sees it)
+  frameDrawn();
   perf.begin();
   adaptive?.update(raw, input.enabled);
   if (watch && quality.autoTier !== 'low' &&
@@ -395,6 +520,7 @@ renderer.setAnimationLoop(() => {
       crowd?.update(dt, camera, mini.playerPos, false);
       grass?.update(clock.elapsedTime, camera.position, mini.playerPos);
       minimap.update(mini.playerPos, player.yaw);
+      updateInterior(dt, mini.playerPos);
       renderer.render(world.scene, camera);
       perf.end();
       return;
@@ -425,7 +551,7 @@ renderer.setAnimationLoop(() => {
   }
   world.update(dt);
   player.update(dt, f, world.colliders, camera);
-  updateInterior(dt);
+  updateInterior(dt, player.pos);
   if (crowd) {
     // NPCs are solid: push the player out of them (they step aside on their own)
     crowd.forEachVisible((x, y, z) => {
@@ -467,7 +593,7 @@ renderer.setAnimationLoop(() => {
   grass?.update(clock.elapsedTime, camera.position, player.pos);
   minimap.update(player.pos, player.yaw);
   if (player.onGround) groundY = player.pos.y;
-  refl.update(world.scene, camera, interior?.visible && indoor > 0.3 && tier.tier !== 'low' ? groundY : null);
+  refl.update(world.scene, camera, (interior?.visible || canteen?.visible) && indoor > 0.3 && tier.tier !== 'low' ? groundY : null);
   renderer.render(world.scene, camera);
   perf.end();
   fpsAcc += dt; fpsN++;

@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf8"><title>stage</title>
+<!-- the opening alone, without the campus: http://localhost:5173/tools/stage.html ; __s.show(page 0..5, seconds) ; __hold = true stops the clock's page -->
+<style>html,body{margin:0;height:100%;background:#4a6}canvas{position:absolute;inset:0;width:100%;height:100%}</style>
+<canvas id="c"></canvas>
+<script type="module">
+import { Stage } from '../src/stage.ts';
+window.__m = [];
+window.__s = new Stage(document.getElementById('c'), { w: innerWidth, h: innerHeight, dpr: devicePixelRatio, base: new URL('/assets/ui/intro/', location.href).href, low: /low/.test(location.search) }, (m) => { window.__m.push(m.t); if (m.e) console.error(m.e); });
+window.__at = async (i, ph) => { while (!__s.spreads[i]) await new Promise((r) => setTimeout(r, 50)); __s.show(i, ph - 0.15); await new Promise((r) => setTimeout(r, 150)); return i; };
+</script>

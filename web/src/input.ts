@@ -25,6 +25,8 @@ export class Input {
   private quit = false;
   private stick = { x: 0, y: 0, id: -1, cx: 0, cy: 0 };
   private lookTouch = { id: -1, x: 0, y: 0 };
+  private stickOn = true;
+  private dropStick: () => void = () => {};
   enabled = false;
   onPause: () => void = () => {};
   /** Keys go here first while it is set (the piano): true = taken, the game does not see it. */
@@ -61,6 +63,12 @@ export class Input {
   }
 
   clearKeys() { this.keys.clear(); }
+
+  /** The walking stick on / off (off at the piano): a touch that holds it is let go. */
+  setStick(on: boolean) {
+    this.stickOn = on;
+    if (!on) this.dropStick();
+  }
 
   lock() {
     if (!isTouch) this.canvas.requestPointerLock?.();
@@ -102,19 +110,19 @@ export class Input {
       stickEl.classList.toggle('run', d > R * 0.95);       // pushed to the edge: running (see frame())
     };
     stickEl.addEventListener('pointermove', move);
-    const end = (e: PointerEvent) => {
-      if (e.pointerId !== this.stick.id) return;
+    this.dropStick = () => {
       this.stick.id = -1; this.stick.x = this.stick.y = 0;
       knob.style.transform = '';
       stickEl.classList.remove('run', 'float');
       stickEl.style.left = stickEl.style.top = stickEl.style.bottom = '';
     };
+    const end = (e: PointerEvent) => { if (e.pointerId === this.stick.id) this.dropStick(); };
     stickEl.addEventListener('pointerup', end);
     stickEl.addEventListener('pointercancel', end);
 
     // drag anywhere on the canvas to look (the lower left starts the stick instead)
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (this.stick.id === -1 && e.clientX < innerWidth * 0.42 && e.clientY > innerHeight * 0.38) { floatStick(e); return; }
+      if (this.stickOn && this.stick.id === -1 && e.clientX < innerWidth * 0.42 && e.clientY > innerHeight * 0.38) { floatStick(e); return; }
       if (this.lookTouch.id !== -1) return;
       this.lookTouch = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });

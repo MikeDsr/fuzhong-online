@@ -37,7 +37,7 @@ function rnd(seed: number) {
 }
 
 /** One note, mono, at rate sr: the string's partials (two strings), the hammer, the decays. */
-function renderNote(midi: number, sr: number): Float32Array<ArrayBuffer> {
+export function renderNote(midi: number, sr: number): Float32Array<ArrayBuffer> {
   const f0 = 440 * Math.pow(2, (midi - 69) / 12);
   const pos = (midi - 21) / 87;                                   // 0 bass .. 1 treble
   const dur = Math.max(1.4, 7.5 - pos * 6.2);

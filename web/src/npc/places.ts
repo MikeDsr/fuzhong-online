@@ -19,7 +19,7 @@ export interface Place {
 export const PLACES: Place[] = [
   { id: 'teach', name: '教学楼正门', kind: 'door', at: [49.12, 90.6] },
   { id: 'teach_r', name: '教学楼后门', kind: 'door', at: [49.12, 112.8] },
-  { id: 'canteen', name: '餐厅', kind: 'door', at: [-133.5, 83.4] },
+  { id: 'canteen', name: '餐厅', kind: 'door', at: [-141.5, 84.2] },
   { id: 'library', name: '图书馆', kind: 'door', at: [103.0, 48.5] },
   { id: 'dorm1', name: '1号学生公寓', kind: 'door', at: [-126.5, 16.4] },      // GUESS door
   { id: 'dorm2', name: '2号学生公寓', kind: 'door', at: [-74.5, 16.4] },       // GUESS door

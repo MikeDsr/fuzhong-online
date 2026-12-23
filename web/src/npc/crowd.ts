@@ -8,6 +8,8 @@ import { hash, nowT } from './clock';
 import { BALL_R, HOOP, PONG, basketball, badminton, makeBall, makePaddle, makePongBall, makeRacket, makeShuttle, pingpong, type Play } from './games';
 import { BLOCKED_LINE, GUARD_LINES, STUDENT_LINES, TEACHER_LINES } from './lines';
 import type { Nav } from './nav';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Lods } from '../lod';
 
 /**
  * Draws the NPCs and lets them notice you. The brain (and games.ts for the two pairs who are always
@@ -32,6 +34,9 @@ interface Figure {
   hand: THREE.Matrix4;        // right forearm (for a racket, the ball)
   handL: THREE.Matrix4;
 }
+
+/** How far (metres) the lighter figures may be off. */
+const FAR_ERR = [0.008, 0.03];
 
 class Slot {
   mesh: THREE.InstancedMesh;
@@ -75,6 +80,8 @@ export class Crowd {
   readonly brain: Brain;
   readonly figs: Figure[] = [];
   private slots = new Map<THREE.BufferGeometry, Slot>();
+  private far = new Map<THREE.BufferGeometry, Slot[]>();     // the same parts with fewer triangles (lighter), per level
+  private level = 0;
   private shadows: Slot;
   private st: State = { visible: false, x: 0, y: 0, dx: 0, dy: 1, moving: 0, pose: 'stand', talk: false, fade: 1 };
   private target = newJoints();
@@ -99,7 +106,22 @@ export class Crowd {
   private v = new THREE.Vector3(); private s = new THREE.Vector3(); private white = new THREE.Color(1, 1, 1);
   private sph = new THREE.Sphere();
 
-  constructor(scene: THREE.Scene, private nav: Nav) {
+  /**
+   * Parts with fewer triangles for people far off (a figure has 5000, a hundred people half a million): made in lod.ts'
+   * worker, taken where they are less than LOD.px drawn pixels off.
+   */
+  private async lighter(lods: Lods, mat: THREE.Material, scene: THREE.Scene) {
+    await Promise.all([...this.slots.keys()].map(async (g) => {
+      const [a, b] = await lods.lighter(mergeVertices(g, 1e-4), FAR_ERR, 1, { normal: 0.7, uv: 60, color: 12, tint: 30 });
+      const cap = this.slots.get(g)!.mesh.instanceMatrix.count;
+      const s = new Slot(a, mat, cap, scene);
+      this.far.set(g, [s, b === a ? s : new Slot(b, mat, cap, scene)]);
+    }));
+    this.lightReady = true;
+  }
+  private lightReady = false;
+
+  constructor(scene: THREE.Scene, private nav: Nav, private lods: Lods | null = null) {
     this.brain = new Brain(nav);
     const people = makePeople();
     const mat = npcMaterial();
@@ -119,6 +141,7 @@ export class Crowd {
       });
     }
     for (const [g, n] of uses) this.slots.set(g, new Slot(g, mat, n, scene));
+    if (lods) void this.lighter(lods, mat, scene);
     const sh = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
     const shm = new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, toneMapped: false });
     this.shadows = new Slot(sh, shm, people.length, scene);
@@ -148,7 +171,7 @@ export class Crowd {
     const T = nowT();
     this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.pv);
-    const cam = camera.position;
+    const cam = camera.position, per = this.lods?.inView(camera) ?? 0;
     const now = performance.now();
     for (const r of [...this.rackets, ...this.paddles]) r.visible = false;
     for (const f of this.figs) {
@@ -195,9 +218,12 @@ export class Crowd {
       if (near && now - f.near > 8000) this.maybeSay(f, now);
       if (near) f.near = now;
       if (!inView && !f.play) continue;
+      const allow = this.lightReady ? per * Math.sqrt(d2) : 0;
+      this.level = allow >= FAR_ERR[1] ? 2 : allow >= FAR_ERR[0] ? 1 : 0;
       this.pose(f, st, dt, x, y, z);
     }
     for (const s of this.slots.values()) s.flush();
+    if (this.lightReady) for (const [a, b] of this.far.values()) { a.flush(); if (b !== a) b.flush(); }
     this.shadows.flush();
     this.updateBubble(camera, now);
   }
@@ -270,7 +296,7 @@ export class Crowd {
     const sc = p.scale * FIG_SCALE;
     this.q.setFromEuler(this.e.set(-j.lean, f.yaw, 0, 'YXZ'));
     this.root.compose(this.v.set(x, y + j.bob + jump, z), this.q, this.s.set(sc, sc, sc));
-    const put = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color) => this.slots.get(g)!.put(m, c);
+    const put = (g: THREE.BufferGeometry, m: THREE.Matrix4, c: THREE.Color) => (this.level ? this.far.get(g)![this.level - 1] : this.slots.get(g)!).put(m, c);
     put(set.body, this.root, f.top);
     f.nod += (nod - f.nod) * k;
     this.m.makeRotationFromEuler(this.e.set(f.nod, f.headYaw, 0, 'YXZ')).setPosition(0, HEAD_Y, 0);

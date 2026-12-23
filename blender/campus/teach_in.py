@@ -2017,6 +2017,10 @@ def east_stair(K):
         _lamps(K, [((xw + WCP[1]) / 2, (ya + WCP[2]) / 2)], zf(k + 1) - SLAB)
         for c_, n_, who in ((ya, 1, 'f'), (WCP[2], -1, 'm')):
             _opening(K, dict(axis='x', c=c_, n=n_), WCE[0], WCE[1], zb)
+            # the floor through the wall's thickness (owner 2026-12-22: one looked down through the doorway): from
+            # the toilet's floor to the passage slab's edge (e inside the wall; 1F: its floor ends at the wall)
+            y0_, y1_ = sorted((c_ - n_ * PT, c_ - n_ * (e if k else 0.0)))
+            rect_h(K.det['floor_grey'], WCE[0], y0_, WCE[1], y1_, zb, True)
             wc_sign(K, 'x', c_ + n_ * 0.012, n_, WCE[0] - 0.4, zb, who)
             _curtain(K, dict(axis='x', c=c_, n=n_), WCE[0], WCE[1], zb, f'door_tin_curtain{k}{who}')
         if k == 4:
@@ -2764,11 +2768,13 @@ def build(M, C):
             for x in (SX0 + 0.6, mx(SX0) - 0.6):
                 exit_sign(K, x, (YC0 + YC1) / 2, zf(k) + CEIL_C)
     # 6F: the centre block only (the 5F wings' roofs either side): the corridor across it with the stair doors;
-    # its end doors lead out onto the roofs and stay shut, the room on the south is shut (GUESS, no photo)
+    # its west door leads out onto the wing's roof (owner 2026-12-22; teach_old.wing_roof: steps up to the strip), the
+    # east one stays shut (no steps there on the drone shots), the room on the south is shut (GUESS, no photo)
     for k in range(5, 6):
         nk = [(SX0, SX1, ('fire', fe[0], fe[1])), (SX1 + PT / 2, mx(SX1) - PT / 2, ('open_to', CEIL_C)),
               (mx(SX1), mx(SX0), ('fire', fw[0], fw[1]))]
-        corridor_floor(K, k, nk, [(CORE_E, CORE_W, 'room2')], xa=SX0, xb=mx(SX0), ends='double', pilasters=False)
+        corridor_floor(K, k, nk, [(CORE_E, CORE_W, 'room2')], xa=SX0, xb=mx(SX0),
+                       ends=('double', ('fire', 'door_tin_roof')), pilasters=False)
         corridor_ceiling(K, k, SX0, mx(SX0))
     bridges(K)
     chandelier(K)

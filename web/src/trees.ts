@@ -5,6 +5,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider } from './world';
 import { PERF_OFF } from './perf';
+import { allowance, still, type Lods } from './lod';
 
 /**
  * Campus trees: one small .glb per variant (blender/lib/trees.py) drawn as InstancedMesh at the
@@ -24,14 +25,69 @@ const BARK_GAIN = 0.7;
  * camera too; they were half the GPU time outside. Before each render (the main view, the floor mirror, each
  * with its own camera) the trees in that camera's view are packed to the front of the instance buffer and only
  * those are drawn. The trees in view are drawn as before.
+ * Far trees are lighter (中 / 低, and in the mirror; lod.ts): half, a quarter, an eighth of the leaf cards, evenly picked and
+ * as much larger as it takes to cover the same; the wood through lod.ts' worker.
  */
+const CARD = 0.09;                       // the leaf cards are halved where the allowed error is this much of a card's size
+const WOOD = [0.02, 0.06, 0.16];
+
+/** Half, a quarter, an eighth of a crown's cards (two triangles each), larger by what is missing. */
+function thinner(g: THREE.BufferGeometry, grow: number): { levels: THREE.BufferGeometry[]; card: number } | null {
+  const ix = g.index, p = g.attributes.position, n = p.count;
+  if (!ix || n % 4 || ix.count !== n * 1.5) return null;
+  // the cards: vertices joined by triangles
+  const par = Int32Array.from({ length: n }, (_, i) => i);
+  const root = (i: number) => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+  for (let i = 0; i < ix.count; i += 3) { const a = root(ix.getX(i)); par[root(ix.getX(i + 1))] = a; par[root(ix.getX(i + 2))] = a; }
+  const cards = new Map<number, { v: number[]; t: number[]; c: THREE.Vector3; key: number }>();
+  for (let i = 0; i < n; i++) { const r = root(i); let c = cards.get(r); if (!c) cards.set(r, c = { v: [], t: [], c: new THREE.Vector3(), key: 0 }); c.v.push(i); }
+  for (let i = 0; i < ix.count; i++) cards.get(root(ix.getX(i)))!.t.push(ix.getX(i));
+  const v = new THREE.Vector3(), box = new THREE.Box3(), list = [...cards.values()], sizes: number[] = [];
+  for (const c of list) {
+    if (c.v.length !== 4 || c.t.length !== 6) return null;
+    for (const i of c.v) c.c.add(v.fromBufferAttribute(p, i));
+    c.c.multiplyScalar(0.25);
+    box.expandByPoint(c.c);
+    sizes.push(v.fromBufferAttribute(p, c.v[0]).distanceTo(c.c) * Math.SQRT2);
+  }
+  // neighbours in space next to each other in the list (Morton order), so every second one is an even choice
+  const s = box.getSize(new THREE.Vector3()), m = Math.max(s.x, s.y, s.z) / 1023 || 1;
+  const spread = (x: number) => { let r = 0; for (let b = 0; b < 10; b++) r += ((x >> b) & 1) * 8 ** b; return r; };
+  for (const c of list) c.key = spread((c.c.x - box.min.x) / m | 0) + 2 * spread((c.c.y - box.min.y) / m | 0) + 4 * spread((c.c.z - box.min.z) / m | 0);
+  list.sort((a, b) => a.key - b.key);
+  const levels = [2, 4, 8].map((step) => {
+    const some = list.filter((_, i) => i % step === 0), k = (list.length / some.length) ** grow, o = new THREE.BufferGeometry();
+    const at = new Map<number, number>(), index: number[] = [];
+    for (const c of some) { for (const i of c.v) at.set(i, at.size); for (const i of c.t) index.push(at.get(i)!); }
+    for (const [name, a] of Object.entries(g.attributes) as [string, THREE.BufferAttribute][]) {
+      const arr = new (a.array.constructor as Float32ArrayConstructor)(at.size * a.itemSize), b = new THREE.BufferAttribute(arr, a.itemSize, a.normalized);
+      for (const [from, to] of at) for (let j = 0; j < a.itemSize; j++) b.setComponent(to, j, a.getComponent(from, j));
+      o.setAttribute(name, b);
+    }
+    const q = o.attributes.position;
+    for (const c of some) for (const i of c.v) { v.fromBufferAttribute(p, i).sub(c.c).multiplyScalar(k).add(c.c); q.setXYZ(at.get(i)!, v.x, v.y, v.z); }
+    o.setIndex(index);
+    o.boundingSphere = g.boundingSphere;
+    return o;
+  });
+  sizes.sort((a, b) => a - b);
+  return { levels, card: sizes[sizes.length >> 1] };
+}
+
+interface TreeSet {
+  lv: { inst: THREE.InstancedMesh; k: number; shown: number; same: boolean }[];   // the full tree, then the lighter ones
+  from: number[];                        // the error allowed from which each level is good enough
+  all: Float32Array; c: Float32Array; r: Float32Array;
+  box: THREE.Box3 | null;                // one thing only (a hedge: long): its box
+}
 class TreeCull {
-  private sets: { inst: THREE.InstancedMesh; all: Float32Array; c: Float32Array; r: Float32Array; shown: number }[] = [];
+  private sets: TreeSet[] = [];
+  private cam = new THREE.Vector3();
   private fr = new THREE.Frustum();
   private pm = new THREE.Matrix4();
   private s = new THREE.Sphere();
 
-  add(inst: THREE.InstancedMesh) {
+  add(inst: THREE.InstancedMesh, scene: THREE.Scene, lods: Lods | null) {
     const n = inst.count, all = new Float32Array(inst.instanceMatrix.array as Float32Array);
     const g = inst.geometry;
     if (!g.boundingSphere) g.computeBoundingSphere();
@@ -44,7 +100,29 @@ class TreeCull {
       r[i] = this.s.radius;
     }
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.sets.push({ inst, all, c, r, shown: -1 });
+    let box: THREE.Box3 | null = null;
+    if (n === 1) { if (!g.boundingBox) g.computeBoundingBox(); box = g.boundingBox!.clone().applyMatrix4(m); }
+    const set: TreeSet = { lv: [{ inst, k: 0, shown: -1, same: false }], from: [0], all, c, r, box };
+    this.sets.push(set);
+    if (!lods) return;
+    const level = (geo: THREE.BufferGeometry, from: number) => {
+      const o = new THREE.InstancedMesh(geo, inst.material, n);
+      o.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      o.name = inst.name;
+      o.count = 0; o.visible = false;
+      o.boundingSphere = inst.boundingSphere;
+      scene.add(o);
+      still(o);
+      set.lv.push({ inst: o, k: 0, shown: -1, same: false });
+      set.from.push(from);
+    };
+    const size = m.getMaxScaleOnAxis();
+    if ((inst.material as THREE.MeshLambertMaterial).map) {
+      const t = thinner(g, /cedar/.test(inst.name) ? 0.38 : 0.5);      // (a cedar's gaps close when the needles are drawn small)
+      t?.levels.forEach((l, i) => level(l, t.card * size * CARD * 2 ** i));
+    } else if (g.index && g.index.count > 600) {
+      void lods.lighter(g, WOOD, size).then((l) => l.forEach((x, i) => { if (x !== g && x !== l[i - 1]) level(x, WOOD[i]); }));
+    }
   }
 
   install(scene: THREE.Scene) {
@@ -52,39 +130,43 @@ class TreeCull {
     // (a Scene's onBeforeRender gets (renderer, scene, camera, renderTarget): at the start of each render)
     scene.onBeforeRender = (...a: any[]) => {
       (prev as (...x: any[]) => void).apply(scene, a);
-      this.update(a[2] as THREE.Camera);
+      this.update(a[0] as THREE.WebGLRenderer, a[2] as THREE.Camera);
     };
   }
 
-  private update(camera: THREE.Camera) {
+  private update(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
     camera.updateMatrixWorld();
     this.fr.setFromProjectionMatrix(this.pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const s = this.s;
+    const s = this.s, c = this.cam.setFromMatrixPosition(camera.matrixWorld), per = allowance(renderer, camera);
     for (const t of this.sets) {
-      const dst = t.inst.instanceMatrix.array as Float32Array;
-      let k = 0;
       const n = t.r.length;
-      let same = t.shown >= 0;
+      for (const l of t.lv) { l.k = 0; l.same = l.shown >= 0; }
       for (let i = 0; i < n; i++) {
         s.center.set(t.c[i * 3], t.c[i * 3 + 1], t.c[i * 3 + 2]);
         s.radius = t.r[i];
         if (!this.fr.intersectsSphere(s)) continue;
-        if (same && (k >= t.shown || dst[k * 16 + 12] !== t.all[i * 16 + 12] || dst[k * 16 + 14] !== t.all[i * 16 + 14])) same = false;
-        if (!same) for (let j = 0; j < 16; j++) dst[k * 16 + j] = t.all[i * 16 + j];
-        k++;
+        const allow = per * (t.box ? t.box.distanceToPoint(c) : Math.max(0, s.center.distanceTo(c) - s.radius));
+        let w = t.lv.length - 1;
+        while (w > 0 && t.from[w] > allow) w--;
+        const l = t.lv[w], k = l.k++, dst = l.inst.instanceMatrix.array as Float32Array;
+        if (l.same && (k >= l.shown || dst[k * 16 + 12] !== t.all[i * 16 + 12] || dst[k * 16 + 14] !== t.all[i * 16 + 14])) l.same = false;
+        if (!l.same) for (let j = 0; j < 16; j++) dst[k * 16 + j] = t.all[i * 16 + j];
       }
-      if (same && k === t.shown) continue;          // the same trees as the last render: nothing to upload
-      t.inst.count = k;
-      t.shown = k;
-      t.inst.instanceMatrix.clearUpdateRanges();
-      t.inst.instanceMatrix.addUpdateRange(0, k * 16);
-      t.inst.instanceMatrix.needsUpdate = true;
+      for (const l of t.lv) {
+        if (l.same && l.k === l.shown) continue;    // the same trees as the last render: nothing to upload
+        l.inst.count = l.shown = l.k;
+        l.inst.visible = l.k > 0;
+        if (!l.k) continue;
+        l.inst.instanceMatrix.clearUpdateRanges();
+        l.inst.instanceMatrix.addUpdateRange(0, l.k * 16);
+        l.inst.instanceMatrix.needsUpdate = true;
+      }
     }
   }
 }
 const cull = new TreeCull();
 
-export async function loadTrees(scene: THREE.Scene, colliders: Collider[], get: (rel: string) => Promise<ArrayBuffer>) {
+export async function loadTrees(scene: THREE.Scene, colliders: Collider[], get: (rel: string) => Promise<ArrayBuffer>, lods: Lods | null = null) {
   const data = await get('assets/campus/trees.json')
     .then((b) => JSON.parse(new TextDecoder().decode(b))).catch(() => null);
   if (!data) return;
@@ -137,7 +219,8 @@ export async function loadTrees(scene: THREE.Scene, colliders: Collider[], get: 
       inst.computeBoundingSphere();
       inst.name = `trees_${v}`;
       scene.add(inst);
-      if (!PERF_OFF) cull.add(inst);
+      still(inst);
+      if (!PERF_OFF) cull.add(inst, scene, lods);
     });
   }));
   if (!PERF_OFF) cull.install(scene);

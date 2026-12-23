@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { breather } from './pace';
 
 /**
  * Performance: the baked models come as one mesh per material for the whole campus (or the whole 教学楼
@@ -9,7 +10,7 @@ import * as THREE from 'three';
  * (only the triangle list is split): same triangles, same materials, the same picture.
  * Run before the first render; colliders are built from the original meshes before this.
  */
-export function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6, minTris = 3000) {
+export async function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6, minTris = 3000) {
   root.updateMatrixWorld(true);
   const meshes: THREE.Mesh[] = [];
   root.traverse((o) => {
@@ -23,12 +24,14 @@ export function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6, minT
   });
   const v = new THREE.Vector3();
   let made = 0;
+  const breathe = breather();
   for (const m of meshes) {
     const g = m.geometry, pos = g.attributes.position, idx = g.index;
     const n = (idx ? idx.count : pos.count) / 3;
     const buckets = new Map<string, number[]>();
     const mw = m.matrixWorld;
     for (let t = 0; t < n; t++) {
+      if (t % 4000 === 0) await breathe();
       const a = idx ? idx.getX(t * 3) : t * 3, b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
       v.set((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3,
         (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3).applyMatrix4(mw);
@@ -41,6 +44,7 @@ export function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6, minT
     const parent = m.parent!;
     const big = pos.count > 65535;
     for (const list of buckets.values()) {
+      await breathe();
       const cg = new THREE.BufferGeometry();
       for (const [name, attr] of Object.entries(g.attributes)) cg.setAttribute(name, attr);   // shared buffers
       cg.setIndex(new THREE.BufferAttribute(big ? new Uint32Array(list) : new Uint16Array(list), 1));

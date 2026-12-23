@@ -62,8 +62,8 @@ function assetManifest(): Plugin {
       const buf = fs.readFileSync(p);
       later[rel] = { size: buf.length, hash: createHash('sha1').update(buf).digest('hex').slice(0, 10) };
     };
-    // the 教学楼 interior and its classrooms' furniture (assets/teach_cls)
-    for (const part of ['teach_in', 'teach_cls']) {
+    // the 教学楼 interior, its classrooms' furniture (assets/teach_cls) and the 餐厅 interior
+    for (const part of ['teach_in', 'teach_cls', 'canteen_in']) {
       if (scene !== 'campus' || !fs.existsSync(path.join(pub, `assets/${part}/scene.glb`))) continue;
       addLater(`assets/${part}/scene.glb`);
       addLater(`assets/${part}/bake.json`);

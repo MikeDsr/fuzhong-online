@@ -144,6 +144,13 @@ export class Panel {
     this.preview?.stop();
   }
 
+  /** The figure's little renderer, made ready behind the opening (it held the first moment at the gate up). */
+  warm() {
+    this.preview ??= new Preview($('role-preview') as HTMLCanvasElement);
+    this.preview.setLook(this.profile);
+    this.preview.once();
+  }
+
   private show(tab: string) {
     this.tab = tab;
     $('panel').querySelectorAll<HTMLElement>('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
@@ -432,7 +439,11 @@ class Preview {
     canvas.addEventListener('pointercancel', end);
   }
 
+  private shown = '';
   setLook(p: Profile) {
+    const key = JSON.stringify(p.look);
+    if (this.avatar && key === this.shown) return;             // (building the same figure again compiled its shaders again)
+    this.shown = key;
     if (this.avatar) {
       this.scene.remove(this.avatar.group);
       disposeAvatar(this.avatar);
@@ -440,6 +451,8 @@ class Preview {
     this.avatar = buildAvatar(p.look, true);
     this.scene.add(this.avatar.group);
   }
+
+  once() { this.renderer.render(this.scene, this.camera); }
 
   start() {
     if (this.running) return;

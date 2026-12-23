@@ -28,17 +28,19 @@ export interface TierCfg {
   lowScene: boolean;       // scene_low.glb (2K colour atlases)
   skyCube: number;         // 0: the sky shader every frame (高); else drawn once into a cube texture this size
   logDepth: boolean;       // logarithmic depth buffer (no flicker of thin layers far off; costly on phone GPUs)
+  pack: boolean;           // the big textures compressed on the card (texpack.ts)
+  lodPx: number;           // far things with fewer triangles: the error allowed, in drawn pixels (lod.ts; 0: never)
   near: number;            // camera near plane (m): further out = finer depth without the log buffer
 }
 
 export function tierCfg(t: Tier): TierCfg {
   // 高 is v1.2 as it was, phones included (1.5 x, phone grass)
-  if (t === 'high') return { tier: t, maxRatio: isTouch ? 1.5 : 2, minRatio: isTouch ? 1.5 : 2, grass: isTouch ? 2 : 0, adaptive: false, lowScene: false, skyCube: 0, logDepth: true, near: 0.1 };
-  if (t === 'mid') return { tier: t, maxRatio: 1.5, minRatio: 0.85, grass: isTouch ? 2 : 1, adaptive: true, lowScene: false, skyCube: 1024, logDepth: true, near: 0.1 };
+  if (t === 'high') return { tier: t, maxRatio: isTouch ? 1.5 : 2, minRatio: isTouch ? 1.5 : 2, grass: isTouch ? 2 : 0, adaptive: false, lowScene: false, skyCube: 0, logDepth: true, pack: false, lodPx: 0, near: 0.1 };
+  if (t === 'mid') return { tier: t, maxRatio: 1.5, minRatio: 0.85, grass: isTouch ? 2 : 1, adaptive: true, lowScene: false, skyCube: 1024, logDepth: false, pack: true, lodPx: 0.7, near: 0.25 };
   // phones: sharp (up to 2 x; the screens are small and dense), never below 1.25 x. No log depth buffer:
   // writing depth per pixel stops phone GPUs from skipping hidden pixels; with the near plane at 0.25 m the
   // screenshots match 高 except a few edge pixels (tools/views.py, distant window frames)
-  return { tier: t, maxRatio: 2, minRatio: 1.25, grass: 2, adaptive: true, lowScene: true, skyCube: 512, logDepth: false, near: 0.25 };
+  return { tier: t, maxRatio: 2, minRatio: 1.25, grass: 2, adaptive: true, lowScene: true, skyCube: 512, logDepth: false, pack: true, lodPx: 1.1, near: 0.25 };
 }
 
 /** The graphics chip's name, read from a throwaway context before the game's renderer is made. */

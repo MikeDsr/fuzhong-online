@@ -526,6 +526,8 @@ def main():
     if o['interior']:
         import teach_in
         teach_in.build(M, collection('teach_in'))
+        import canteen_in
+        canteen_in.build(collection('canteen_in'))
     daylight(sun_elev=48, sun_az=-35, sun_strength=9.0, sky_strength=0.25)
     setup_cycles(samples=o['samples'], exposure=-0.4)
     tc = TRACK['centre']

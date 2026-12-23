@@ -301,6 +301,10 @@ def apply(objects):
                 o.location.z += h
                 moved += 1
             continue
+        if 'stand_at' in o:                           # built on known ground (court_edges.south_fence): rigid
+            o.location.z += height(*o['stand_at'])
+            moved += 1
+            continue
         x0, y0, x1, y1 = _bbox(o)
         segs = [s for s in SEGS if _seg_hits_box(s, x0, y0, x1, y1)]
         zmin = min((o.matrix_world @ Vector(c)).z for c in o.bound_box)
