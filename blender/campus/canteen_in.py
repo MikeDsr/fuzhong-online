@@ -1331,7 +1331,7 @@ def terrace(C, z):
     mb.finish(recalc=False)
 
 
-def glass_from_inside():
+def glass_from_inside(prefix='canteen_front_glass'):
     """The front's dark glass lets light and the view through from the room side only (teach_in.glass_from_inside)."""
     base = bpy.data.materials.get('glass_dark')
     if base is None:
@@ -1349,7 +1349,7 @@ def glass_from_inside():
         nt.links.new(tr.outputs['BSDF'], mix.inputs[2])
         nt.links.new(mix.outputs['Shader'], out.inputs['Surface'])
     for ob in bpy.data.objects:
-        if ob.type == 'MESH' and ob.name.startswith('canteen_front_glass'):
+        if ob.type == 'MESH' and ob.name.startswith(prefix):
             for i, s in enumerate(ob.data.materials):
                 if s is base:
                     ob.data.materials[i] = m2

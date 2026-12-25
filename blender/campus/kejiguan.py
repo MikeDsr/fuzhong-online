@@ -1,4 +1,4 @@
-"""科技馆 (science building) on the street side, west of 国际学生公寓 (site plan: kejilou), from the owner's
+"""科技馆 (science building) on the street side, west of 行政楼 (site plan: kejilou), from the owner's
 photos (refs/kejiguan/front_recent.jpg; front_old.jpg is the earlier white-tiled look, same porch).
 
 What the photos show (south face, the entrance): maroon-red wall tiles with thin light joints, white
@@ -25,7 +25,7 @@ F_SHU = 'C:/Windows/Fonts/FZSTK.TTF'      # 方正舒体 brush script (华文行
 # flush with its neighbours: no wing sticking out. So the 科技馆 part is pulled back to their line.
 X0, X1 = 80.0, 102.6          # east end of the 科技馆 part (the plain block continues east) / west end
 Y0, Y1 = -2.0, 8.6            # north face (street) / south face west of the notch
-XN, YS = 96.7, 13.3           # notch corner x, south face (in line with 国际学生公寓)
+XN, YS = 96.7, 13.3           # notch corner x, south face (in line with 行政楼)
 EAST_BLOCK = [[50.2, -2.0], [X0, -2.0], [X0, YS], [50.2, YS]]   # the plain part, same floors
 GF = 1.12                     # ground-floor level (8 risers of 0.14)
 FH = 3.7                      # floor height

@@ -21,8 +21,8 @@ export const PLACES: Place[] = [
   { id: 'teach_r', name: '教学楼后门', kind: 'door', at: [49.12, 112.8] },
   { id: 'canteen', name: '餐厅', kind: 'door', at: [-141.5, 84.2] },
   { id: 'library', name: '图书馆', kind: 'door', at: [103.0, 48.5] },
-  { id: 'dorm1', name: '1号学生公寓', kind: 'door', at: [-126.5, 16.4] },      // GUESS door
-  { id: 'dorm2', name: '2号学生公寓', kind: 'door', at: [-74.5, 16.4] },       // GUESS door
+  { id: 'dorm1', name: '1号学生公寓', kind: 'door', at: [-105.1, 17.4] },      // the small door beside the stair windows
+  { id: 'dorm2', name: '2号学生公寓', kind: 'door', at: [-95.3, 19.0] },       // at the foot of the steps
   { id: 'dorm_g', name: '女生宿舍', kind: 'door', at: [-141.0, 47.3] },        // GUESS door
   { id: 'gate_n', name: '校门', kind: 'gate', at: [0.0, 2.5], out: [0.0, -13.0] },
   { id: 'gate_s', name: '南门', kind: 'gate', at: [-33.0, 254.5], out: [-34.6, 266.0] },
@@ -32,7 +32,7 @@ export const PLACES: Place[] = [
   { id: 'plaza', name: '五彩广场', kind: 'area', at: [49.12, 55.0], rect: [28.0, 30.0, 72.0, 70.0] },
   { id: 'lib_plaza', name: '图书馆前', kind: 'area', at: [88.0, 52.0], rect: [76.0, 40.0, 98.0, 64.0] },
   { id: 'rear', name: '教学楼后', kind: 'area', at: [49.12, 122.0], rect: [24.0, 116.5, 76.0, 136.0] },
-  { id: 'garden', name: '园子', kind: 'area', at: [52.0, 176.0], rect: [24.0, 166.0, 82.0, 198.0] },
+  { id: 'garden', name: '园子', kind: 'area', at: [52.0, 173.8], rect: [24.0, 163.8, 82.0, 195.8] },
   { id: 'platform', name: '乒乓球台', kind: 'area', at: [-24.5, 31.0], rect: [-36.0, 29.0, -12.0, 36.0] },
   { id: 'courtside', name: '篮球场边', kind: 'area', at: [-100.5, 102.5], rect: [-103.0, 88.0, -98.0, 117.0] },
   { id: 'badside', name: '羽毛球场边', kind: 'area', at: [-111.0, 187.0], rect: [-115.0, 178.0, -108.0, 196.0] },

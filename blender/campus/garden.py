@@ -296,7 +296,7 @@ def boiler_lane(C, M):
     # balustrade along the bamboo bed + bench + bins
     xl = B['lane'][0]
     bal = MB('lane_balustrade', [M['stone']], C)
-    balustrade(bal, [(xl - 0.15, 147.0), (xl - 0.15, 164.6)], closed=False)
+    balustrade(bal, [(xl - 0.15, B['taps'][1] + 2.0), (xl - 0.15, D['garden_wall']['y'] - 1.0)], closed=False)
     bal.finish(recalc=False)
     stuff = MB('lane_furniture', [M['grey'], M['blue'], M['black']], C)
     bx, by, _ = B['bench']

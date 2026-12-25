@@ -138,7 +138,7 @@ export class Player {
       ease(a.armL, 0.55); ease(a.armR, 0.55); ease(a.elbowL, 1.0); ease(a.elbowR, 1.0);
     }
     this.shadow.visible = false;
-    this.updateCamera(dt, camera, colliders.filter((c) => c.static).map((c) => c.mesh));
+    this.updateCamera(dt, camera, colliders.filter((c) => (c.static || c.solid) && !c.off).map((c) => c.mesh));
   }
 
   update(dt: number, f: Frame, colliders: Collider[], camera: THREE.PerspectiveCamera) {
@@ -246,7 +246,7 @@ export class Player {
     this.ray.set(this.tA.set(this.pos.x, this.pos.y + 0.5, this.pos.z), this.tB.set(0, -1, 0));
     this.ray.far = 6;
     this.ray.firstHitOnly = true;
-    const statics = all.filter((c) => c.static).map((c) => c.mesh);   // campus + 教学楼 interior
+    const statics = all.filter((c) => c.static && !c.off).map((c) => c.mesh);   // campus + 教学楼 interior
     const hit = this.ray.intersectObjects(statics, false)[0];
     this.shadow.visible = !!hit && !this.firstPerson;
     if (hit) {
@@ -255,7 +255,7 @@ export class Player {
       this.shadow.scale.setScalar(fade);
     }
 
-    this.updateCamera(dt, camera, statics);
+    this.updateCamera(dt, camera, all.filter((c) => (c.static || c.solid) && !c.off).map((c) => c.mesh));
   }
 
   private stepRes = new THREE.Vector3();
@@ -320,12 +320,20 @@ export class Player {
    * ahead, snapping down), so the result is the same as testing them all.
    */
   private balls = new Map<Collider, number[]>();
+  /** The wider surroundings (6 m more), from which each frame picks: gone through anew after 2 m, 20 frames or when colliders were added. */
+  private wide: Collider[] = [];
+  private wideAt = new THREE.Vector3(Infinity, 0, 0);
+  private wideOf = 0;
+  private wideAge = 0;
   private nearby(colliders: Collider[], move: number) {
     const out = this.near;
     out.length = 0;
     const cx = this.pos.x, cy = this.pos.y + HEIGHT / 2, cz = this.pos.z;
     const reach = HEIGHT / 2 + RADIUS + move + 3;
-    for (const c of colliders) {
+    const anew = colliders.length !== this.wideOf || ++this.wideAge > 20 || !(this.wideAt.distanceToSquared(this.pos) < 4);
+    if (anew) { this.wide.length = 0; this.wideOf = colliders.length; this.wideAge = 0; this.wideAt.copy(this.pos); }
+    for (const c of anew ? colliders : this.wide) {
+      if (c.off && !anew) continue;
       // where it is: worked out again only after it has moved (about 900 of them, nearly all still)
       const e = c.mesh.matrixWorld.elements;
       let b = this.balls.get(c);
@@ -335,8 +343,9 @@ export class Player {
         const s = this.sph.copy(g.boundingSphere!).applyMatrix4(c.mesh.matrixWorld);
         this.balls.set(c, b = [s.center.x, s.center.y, s.center.z, s.radius, e[0], e[2], e[12], e[13], e[14]]);
       }
-      const dx = b[0] - cx, dy = b[1] - cy, dz = b[2] - cz, r = b[3] + reach;
-      if (dx * dx + dy * dy + dz * dz < r * r) out.push(c);
+      const dx = b[0] - cx, dy = b[1] - cy, dz = b[2] - cz, r = b[3] + reach, d = dx * dx + dy * dy + dz * dz;
+      if (anew && d < (r + 6) * (r + 6)) this.wide.push(c);
+      if (d < r * r && !c.off) out.push(c);
     }
     return out;
   }
@@ -386,6 +395,10 @@ export class Player {
 
   private camTarget = new THREE.Vector3();
   private camWant = new THREE.Vector3();
+  private tC = new THREE.Vector3();
+  private tD = new THREE.Vector3();
+  /** The building the camera must stay in (its frame, and its inside there: x, y), while the player is in the dormitories. */
+  camRoom: { inv: THREE.Matrix4; box: THREE.Box3 } | null = null;
 
   private updateCamera(dt: number, camera: THREE.PerspectiveCamera, world: THREE.Mesh[]) {
     const cp = Math.cos(this.pitch);
@@ -402,7 +415,14 @@ export class Player {
     this.ray.far = this.camDist;
     this.ray.firstHitOnly = true;
     const hit = this.ray.intersectObjects(world, false)[0];
-    const dist = hit ? Math.max(0.4, hit.distance - 0.25) : this.camDist;
+    let dist = hit ? Math.max(0.4, hit.distance - 0.25) : this.camDist;
+    if (this.camRoom) {                                          // (window glass is one-sided: the ray goes out through it)
+      const o = this.tC.copy(this.camTarget).applyMatrix4(this.camRoom.inv), b = this.camRoom.box;
+      const d = this.tD.copy(back).transformDirection(this.camRoom.inv);
+      for (const a of ['x', 'y'] as const) {
+        if (Math.abs(d[a]) > 1e-4) dist = Math.min(dist, Math.max(0.4, ((d[a] > 0 ? b.max[a] : b.min[a]) - o[a]) / d[a]));
+      }
+    }
     this.camWant.copy(this.camTarget).addScaledVector(back, dist);
     camera.position.lerp(this.camWant, Math.min(1, dt * 18));
     if (camera.position.distanceTo(this.camWant) > 4) camera.position.copy(this.camWant);

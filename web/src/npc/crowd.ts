@@ -154,7 +154,7 @@ export class Crowd {
   /** Is the player by one of the games (to join with E)? three.js position in. */
   nearGame(pos: THREE.Vector3): 'ball' | 'shuttle' | 'pong' | null {
     const x = pos.x, y = -pos.z;
-    if (!this.paused.ball && x > -118.5 && x < -102.5 && y > 88.5 && y < 116.5 && Math.abs(pos.y - 0.04) < 1) return 'ball';
+    if (!this.paused.ball && Math.abs(x - HOOP.court[0]) < 8 && y > 88.5 && y < 116.5 && Math.abs(pos.y - 0.04) < 1) return 'ball';
     if (!this.paused.shuttle && x > -125 && x < -116 && y > 178.5 && y < 195.5 && Math.abs(pos.y + 2.45) < 1) return 'shuttle';
     const [tx, ty] = PONG.table;
     if (!this.paused.pong && Math.abs(x - tx) < 3.4 && Math.abs(y - ty) < 2.2 && Math.abs(pos.y - PONG.ground) < 0.6) return 'pong';

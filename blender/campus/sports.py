@@ -12,6 +12,7 @@ open), flagpole heights (owner: on the north side of the ground, near the middle
 the banners (plain purple: their text is not legible), the side flagpoles' flags (none).
 """
 import math
+import bpy
 import bmesh
 from mathutils import Vector
 from cbuild import MB, mat, frange
@@ -308,6 +309,54 @@ def garden_pieces(C):
         for k in range(3):
             fbox(be, F, -0.85, 0.85, 0.55 + 0.11 * k, 0.63 + 0.11 * k, -0.27, -0.24, 0)
     be.finish(recalc=False)
+    if D.get('cherry_bench'):
+        park_bench(C, *D['cherry_bench'])
+
+
+def park_bench(C, x, y, fx, fy):
+    """The bench beside the big cherry (refs/teach_old/cherry_bench_se_corner.jpg): orange-yellow lacquered slats (five on the
+    back, five on the seat), black cast-iron ends: arched feet, a curled arm rest, the back's upright leaning; (fx, fy) = the
+    way it faces."""
+    slat = mat('bench_slat_yellow', (0.68, 0.27, 0.02), rough=0.35)
+    iron = mat('bench_iron', (0.02, 0.02, 0.02), rough=0.5, metal=0.5)
+    mb = MB('garden_benches_cherry', [slat, iron], C)
+    f = Vector((fx, fy, 0)).normalized()
+    s = Vector((-f.y, f.x, 0))
+    z0 = plaza.Z_LAWN                                     # the piece of pavement it stands on
+    P = lambda a, d, z: Vector((x, y, z0 + z)) + s * a + f * d
+    half = 0.86
+
+    def curve(a, pts, w=0.045, h=0.03):
+        for p, q in zip(pts, pts[1:]):
+            d = (Vector(q) - Vector(p)).normalized() * 0.006      # (the pieces overlap a little at the bends)
+            mb.bar(P(a, p[0] - d.x, p[1] - d.y), P(a, q[0] + d.x, q[1] + d.y), w, h, 1)
+
+    def arc(cx, cz, rx, rz, a0, a1, n=10):
+        return [(cx + rx * math.cos(math.radians(a0 + (a1 - a0) * i / n)), cz + rz * math.sin(math.radians(a0 + (a1 - a0) * i / n)))
+                for i in range(n + 1)]
+    for a in (-half + 0.09, half - 0.09):
+        curve(a, arc(0.0, 0.0, 0.27, 0.27, 4, 176, 12), h=0.035)               # the arched feet
+        curve(a, [(-0.28, 0.015), (-0.235, 0.015)], h=0.03)
+        curve(a, [(0.235, 0.015), (0.28, 0.015)], h=0.03)
+        mb.box(*[v for v in P(a, 0, 0.3) - Vector((0.03, 0.03, 0.035))], *[v for v in P(a, 0, 0.3) + Vector((0.03, 0.03, 0.05))], 1)
+        curve(a, [(-0.20, 0.38), (0.0, 0.355), (0.25, 0.395)], h=0.04)          # under the seat
+        curve(a, [(-0.20, 0.38), (-0.245, 0.55), (-0.31, 0.74), (-0.345, 0.87)], h=0.035)     # the back's upright
+        curve(a, arc(-0.345, 0.885, 0.022, 0.022, -90, 200, 7), h=0.015)        # its curl
+        curve(a, [(-0.262, 0.60), (-0.12, 0.635), (0.06, 0.635), (0.19, 0.60)] + arc(0.19, 0.525, 0.075, 0.075, 90, -110, 8), h=0.026)
+        curve(a, arc(0.235, 0.44, 0.05, 0.05, 110, -90, 6), h=0.022)            # the scroll under the arm rest
+    for k in range(5):                                                       # seat slats, dished a little
+        d = -0.17 + 0.102 * k
+        zz = 0.405 + (0.012 if k in (0, 4) else 0.0) + (0.006 if k == 4 else 0.0)
+        mb.bar(P(-half, d, zz), P(half, d, zz), 0.085, 0.026, 0)
+    for k in range(5):                                                       # back slats, leaning
+        u = k / 4
+        c, up = (-0.215 - 0.105 * u, 0.50 + 0.335 * u), Vector((-0.30, 0.954))
+        q = [(c[0] + up.x * e * 0.034 + 0.954 * g, c[1] + up.y * e * 0.034 + 0.30 * g) for e, g in ((-1, 0), (1, 0), (1, 0.024), (-1, 0.024))]
+        A = [mb.bm.verts.new(P(-half, *p)) for p in q]
+        B = [mb.bm.verts.new(P(half, *p)) for p in q]
+        for fc in ([A[0], A[1], A[2], A[3]], [B[3], B[2], B[1], B[0]], *[[A[i], B[i], B[(i + 1) % 4], A[(i + 1) % 4]] for i in range(4)]):
+            mb.bm.faces.new(fc).material_index = 0
+    mb.finish()
 
 
 # ---------------------------------------------------------------- courts (school map board)
@@ -322,6 +371,8 @@ def courts(C):
     pad = MB('court_pads', [edge, surf], C)
     for p in D['court_pad']:
         plaza.slab(pad, p, 0.04, 0.0, 0)
+    import json
+    bpy.context.scene['courts'] = json.dumps([c['c'] for c in D['courts'] if c['kind'] == 'basketball'])
     for c in D['courts']:
         (x, y), w, l = c['c'], c['w'], c['l']
         pad.box(x - w / 2, y - l / 2, 0.0, x + w / 2, y + l / 2, 0.045, 1)

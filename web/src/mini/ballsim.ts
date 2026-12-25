@@ -11,6 +11,10 @@ export const RIM = new THREE.Vector3(HOOP.rim[0], HOOP.rimY, -HOOP.rim[1]);
 const TUBE = 0.009;
 const BOARD = { x0: HOOP.board.x0, x1: HOOP.board.x1, y0: HOOP.board.y0, y1: HOOP.board.y1, z: -HOOP.board.y, t: 0.012 };
 const FLOOR = HOOP.ground + BALL_R;
+/** The court's place is known once the model is loaded (games.ts placeCourts). */
+function syncCourt() {
+  RIM.x = HOOP.rim[0]; BOARD.x0 = HOOP.board.x0; BOARD.x1 = HOOP.board.x1;
+}
 
 export type BallEvent = 'rim' | 'board' | 'floor' | 'score' | null;
 
@@ -23,6 +27,8 @@ export class BallSim {
   bounces = 0;
   private prevY = 0;
   private q = new THREE.Vector3(); private c = new THREE.Vector3();
+
+  constructor() { syncCourt(); }
 
   launch(from: THREE.Vector3, v: THREE.Vector3) {
     this.pos.copy(from); this.vel.copy(v);

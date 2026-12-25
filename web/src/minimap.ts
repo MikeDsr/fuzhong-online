@@ -22,7 +22,7 @@ const VIEW_M = 55; // minimap radius in metres
 const HIDE_LABEL = new Set(['old_teach4', 'wc']); // duplicate / tiny labels
 // [text, x, y, small?] in the campus frame. Road names from the school's map board.
 const EXTRA_LABELS: [string, number, number, boolean?][] = [
-  ['五彩广场', 49, 50], ['大门', 0, -14], ['园子', 52, 196],
+  ['五彩广场', 49, 50], ['大门', 0, -14], ['园子', 52, 194],
   ['篮球场', -118, 102.5, true], ['排球场', -127.5, 146.5, true], ['羽毛球场', -127.5, 187, true],
   ['五城路', -80, 22, true], ['玄风桥路', 6, 150, true], ['和平门路', 93.2, 150, true], ['城固路', -60, 222.5, true],
 ]; // 大门: on the street side
@@ -49,6 +49,10 @@ export class Minimap {
     this.full = document.getElementById('fullmap-canvas') as HTMLCanvasElement;
     this.mini.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.toggle(); });
     this.fullWrap.addEventListener('pointerdown', () => this.toggle(false));
+  }
+
+  moveLabel(text: string, x: number) {
+    for (const l of this.labels) if (l.text === text) l.x = x;
   }
 
   async load(data: Promise<any>) {

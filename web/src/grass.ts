@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { portals } from './portal';
 
 /**
  * Real-looking grass on the natural-turf football field (refs/track/*.jpg, refs/campus/playground.jpg):
@@ -142,11 +143,13 @@ export class Grass {
     this.mesh.frustumCulled = false;
     this.mesh.name = 'grass_blades';
     scene.add(this.mesh);
+    portals.box(this.mesh, new THREE.Box3(new THREE.Vector3(BOX.x0, -0.5, -BOX.y1), new THREE.Vector3(BOX.x1, 0.6, -BOX.y0)));
   }
 
   /** Render the baked turf from straight above into a linear HDR texture (no tone mapping). */
   private captureGround(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     const LAYER = 7;
+    portals.showAll();                               // (it uses the layers too)
     const turf: THREE.Object3D[] = [];
     // the exporter merges the detail ground (turf, rubber, paving) into light-mapped meshes
     scene.traverse((o) => {
@@ -178,6 +181,7 @@ export class Grass {
 
   /** Take the blades out of the scene and free them (the tier stepped down: made again sparser). */
   dispose() {
+    portals.drop(this.mesh);
     this.mesh.removeFromParent();
     this.mesh.geometry.dispose();
     for (const u of Object.values(this.mat.uniforms)) if (u.value instanceof THREE.Texture) u.value.dispose();

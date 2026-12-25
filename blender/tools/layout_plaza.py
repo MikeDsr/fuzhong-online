@@ -23,6 +23,7 @@ along the arcade, the lamp and board positions.
 import os
 import json
 import math
+from shapely import affinity
 from shapely.geometry import Polygon, Point, box, LineString, mapping
 from shapely.ops import unary_union
 from shapely.geometry.polygon import orient
@@ -48,8 +49,11 @@ SITE = json.load(open(os.path.join(ROOT, 'blender', 'campus', 'site.json'), enco
 LIBRARY = Polygon(next(b for b in SITE['buildings'] if b['id'] == 'tushuguan')['polygon'])  # moved west
 # 五城路: in through the gate, turn left (east) along the north side of the sports ground
 # (refs/wucheng_road/*: asphalt with a kerb, a lawn strip with lime-washed street trees and banner lamps,
-# then the black iron fence). Width and east end GUESS.
-WUCHENG = box(-160.0, 17.6, -2.0, 26.4)                  # owner: wider than 6 m
+# then the black iron fence). East end GUESS. Owner 2026-12-23 (east_part_summer.jpg, east_part_winter_video.jpg): along
+# the buildings the road is about 7 m wide (measured with the child in the photo) and a planted strip with a kerb,
+# a low hedge and small round trees runs between it and the colonnades.
+WU_N = 19.4                                              # the north kerb along the buildings
+WUCHENG = unary_union([box(-160.0, WU_N, -2.0, 26.4), box(-15.5, 17.6, -2.0, 26.4)])
 CAMPUS = Polygon(SITE['boundary'])
 
 
@@ -73,7 +77,8 @@ main_road_s = Polygon([(main_road_x(220), 220), (main_road_x(285), 285), (main_r
                        (main_road_x(220) + 8.6, 220)])
 CHENGGU = box(-101.0, 219.0, 4.0, 226.0)           # 城固路 along the south end of the sports ground; GUESS width
 SOUTH_GATE_YARD = box(-58.0, 226.0, 6.0, 262.0)    # in front of the south gate (南大门, site plan)
-GYM_LOOP = GYM.buffer(7.5, join_style=1).difference(GYM.buffer(0.5))    # fire road round the gym (site plan)
+GYM_LOOP = GYM.buffer(7.5, join_style=1)               # fire road round the gym (site plan); in the north as much wider as the garden
+GYM_LOOP = GYM_LOOP.union(affinity.translate(GYM_LOOP, 0.0, -2.2)).difference(GYM.buffer(0.5))      # was moved (GAR_N, owner 2026-12-24)
 roads = unary_union([main_road, forecourt, fire_lane, east_lane, WUCHENG, HEPING_S, PASS_ROAD, CROSS_S, main_road_s,
                      CHENGGU, SOUTH_GATE_YARD, GYM_LOOP])
 roads = roads.buffer(8, join_style=1).buffer(-8, join_style=1)          # round the inside corners
@@ -263,9 +268,10 @@ lib_lamps = [[round(lib_x, 2), 42.0], [round(lib_x, 2), 55.5]]
 #   it faces west) a grey stone arch gate in an iron fence.
 # The 浴室 / 卫生间 labels on the board are wrong (owner): those blocks are left out.
 # GUESSES: every size and position (the board is schematic), the yard, hedge lines, the pavilion base.
+G_EDGE = 203.9
 def g_n(x):
     """South edge of the garden level: the drop to the gym (8 m off the gym's north wall, site plan)."""
-    return 203.9 + 0.1547 * (x - 19.0)
+    return G_EDGE + 0.1547 * (x - 19.0)
 
 
 # 锅炉房 / 开水房 (owner photos): walking south from the teaching building you go through a moon gate into a
@@ -275,6 +281,7 @@ def g_n(x):
 # balustrade with a bed of bamboo and a tree, a steel bench. The night photo looks north: the moon gate
 # at the far end (white surround, round top with straight jambs), the teaching building behind it.
 # Through the south end of the lane, a second moon gate in the pink garden wall leads into the 园子.
+_t_row = len(trees)
 N_WALL_Y = 141.6                                   # wall with the first moon gate (night photo)
 # owner (2026-12-06, 2nd note): the lane with the moon gate and the open-air water point sits further west;
 # the east end of the row is a low one-storey house. So, east to west: a row house, the bamboo bed + lane,
@@ -295,7 +302,6 @@ N_MOONS = [28.25]                                   # moon gates in the north wa
 PAV = (40.85, 170.6, 2.2, 0.75)                    # pavilion: x, y, column radius, base height (12.6 m west of the moon gate)
 GARDEN = Polygon([(11.0, 166.2), (89.2, 166.2), (89.2, g_n(89.2) - 0.8), (11.0, g_n(11.0) - 0.8)])
 _ea = Point(0, 0).buffer(1.0, 64)
-from shapely import affinity
 POND = unary_union([affinity.translate(affinity.scale(_ea, 13.5, 8.6), 44.5, 188.0),
                     affinity.translate(affinity.scale(_ea, 10.0, 6.6), 62.0, 186.4)]).buffer(1.5).buffer(-1.5)
 RIM = POND.buffer(0.45, 64).difference(POND)       # stone rim the balustrade stands on
@@ -327,6 +333,7 @@ for _i in range(9):                                 # bamboo clumps along the be
     trees.append([TR.choice(['bamboo_0', 'bamboo_1']), round(23.6 + TR.uniform(-0.4, 0.4), 2), round(_y, 2),
                   round(TR.uniform(0, 6.283), 3), round(TR.uniform(0.85, 1.1), 3)])
 _add('broad', 23.4, 152.5, 0.8)                     # the tree in the bed
+_t_gar = len(trees)
 ROCK = (33.2, 186.2)                               # taihu rock in the water (photos 1, 3)
 # sculptures (校园赋 notes: 嘉量 and 日晷 right south of the teaching building; 附中十六景 photos: white stone
 # sundial on a carved pedestal, magnolias next to it; bronze 孔子 (吴为山) on a granite block near the
@@ -373,6 +380,39 @@ for h in HEDGE:                                     # a few shrubs along the hed
                 (q.x - a) ** 2 + (q.y - b) ** 2 >= (1.7 if c < 1.5 else 1.4) ** 2 for a, b, c in _pts):
             _add('shrub', q.x, q.y, TR.uniform(0.8, 1.2))
         d0 += TR.uniform(2.5, 4.0)
+# owner 2026-12-24: the road between the gym (with its brick screen and stairs) and the garden was too narrow, and the yard between
+# the row of houses and the garden wall a little wide: everything above is laid out as before and then moved north as it is, the row by
+# ROW_N, the garden (wall, pond, trees, slope) by GAR_N. "Not too much, a little is enough" (owner). GUESS: how far.
+ROW_N, GAR_N = 1.2, 2.2
+
+
+def _mv(g, d=None):
+    return affinity.translate(g, 0.0, -(GAR_N if d is None else d))
+
+
+def _rnd(v):
+    return round(v, 3)
+
+
+for _i in range(_t_row, len(trees)):
+    if _i < _t_gar:                                   # (the bed between them gets shorter by the difference)
+        trees[_i][2] = round(trees[_i][2] - ROW_N - (GAR_N - ROW_N) * (trees[_i][2] - 144.5) / 20.3, 2)
+    else:
+        trees[_i][2] = round(trees[_i][2] - GAR_N, 2)
+N_WALL_Y = _rnd(N_WALL_Y - ROW_N)
+KAISHUI, BOILER_ROW = _mv(KAISHUI, ROW_N), [_mv(b, ROW_N) for b in BOILER_ROW]
+TAPS = [TAPS[0], _rnd(TAPS[1] - ROW_N), _rnd(TAPS[2] - ROW_N), TAPS[3]]
+LANE_BENCH[1], LANE_BINS = _rnd(LANE_BENCH[1] - ROW_N), [[x, _rnd(y - ROW_N)] for x, y in LANE_BINS]
+BAMBOO_BED = box(22.3, 144.5 - ROW_N, LANE[0], 164.8 - GAR_N)
+YARD = unary_union([box(10.3, 135.5, 90.5, N_WALL_Y + 0.05), box(LANE[0], N_WALL_Y + 0.2, 90.5, 165.0 - GAR_N),
+                    box(10.3, 161.0 - ROW_N, 22.3, 165.0 - GAR_N)])
+WALL_Y, G_EDGE = _rnd(WALL_Y - GAR_N), _rnd(G_EDGE - GAR_N)
+PAV, ARCH, ROCK = (PAV[0], _rnd(PAV[1] - GAR_N), *PAV[2:]), (ARCH[0], _rnd(ARCH[1] - GAR_N), ARCH[2]), (ROCK[0], _rnd(ROCK[1] - GAR_N))
+GARDEN, POND, garden_walk, pav_base = _mv(GARDEN), _mv(POND), _mv(garden_walk), _mv(pav_base)
+HEDGE, g_lawn = [_mv(h) for h in HEDGE], [_mv(p) for p in g_lawn]
+SCULPTURES = {k: [v[0], _rnd(v[1] - GAR_N), v[2]] for k, v in SCULPTURES.items()}
+LOTUS = [(x, round(y - GAR_N, 2), r) for x, y, r in LOTUS]
+
 lawn = lawn + g_lawn + [p for p in getattr(wucheng_lawn, 'geoms', [wucheng_lawn]) if p.area > 2.0]
 walk = unary_union([walk, lib_apron, garden_walk, YARD.difference(unary_union([KAISHUI, *BOILER_ROW]))])
 lawn.append(BAMBOO_BED)
@@ -439,8 +479,11 @@ fence['south'] = [[-101.0, FENCE_S], [round(fence_x(FENCE_S), 3), FENCE_S]]     
 # ---------------------------------------------------------------- courts (map board)
 # 2 basketball courts east of the sports ground (south of the 餐厅), 4 volleyball courts further south on
 # the low level. GUESSES: surface colour, exact size (14 x 26 / 9 x 18 m) and position.
-COURTS = [{'kind': 'basketball', 'c': [-110.5, 102.5], 'w': 14.0, 'l': 26.0},
-          {'kind': 'basketball', 'c': [-125.5, 102.5], 'w': 14.0, 'l': 26.0}]
+# Owner 2026-12-23: both basketball courts 5.5 m further east, so a walk of plain concrete (3.6-4.4 m) is left between them and
+# the printed boards behind the stand, and less empty ground in the east. The web takes the places of the courts from
+# web/src/npc/courts.json, which bake_export.py writes (they change with the model, not before).
+COURTS = [{'kind': 'basketball', 'c': [-116.0, 102.5], 'w': 14.0, 'l': 26.0},
+          {'kind': 'basketball', 'c': [-131.0, 102.5], 'w': 14.0, 'l': 26.0}]
 for cx_ in (-120.5, -134.5):
     for cy_ in (133.0, 160.0):
         COURTS.append({'kind': 'volleyball', 'c': [cx_, cy_], 'w': 9.0, 'l': 18.0})
@@ -472,7 +515,8 @@ def plane_y(y0, y1, z0, z1):
     return [round(z0 - g * y0, 5), 0.0, round(g, 6)]          # z = a + bx*x + by*y
 
 
-R1 = Polygon([(mr(163.0), 163.0), (mr(205.0), 205.0), (mr(205.0) + 8.6, 205.0), (mr(163.0) + 8.6, 163.0)])
+R1_Y = 205.0 - GAR_N                                 # its foot stays beside the garden slope's foot (else a step at the junction)
+R1 = Polygon([(mr(163.0), 163.0), (mr(R1_Y), R1_Y), (mr(R1_Y) + 8.6, R1_Y), (mr(163.0) + 8.6, 163.0)])
 R2 = Polygon([(bnd_x(200) - 7.0, 200.0), (bnd_x(200) + 3.0, 200.0), (bnd_x(240) + 3.0, 240.0), (bnd_x(240) - 7.0, 240.0)])
 # owner (2026-12-06): the ramp hugs the back of the 主席台; next to the volleyball courts (further east)
 # the ground drops vertically. GUESS: its width.
@@ -498,10 +542,12 @@ def _on_road_west(c0, cx):
     return x, c0 + cx * x
 
 
-_GN0, _GNX = 203.9 - 0.1547 * 19.0, 0.1547                # g_n(x) = _GN0 + _GNX x
+_GN0, _GNX = G_EDGE - 0.1547 * 19.0, 0.1547                # g_n(x) = _GN0 + _GNX x
 _xr, _yr = _on_road_west(_GN0, _GNX)                     # main road west edge, where the garden's foot meets it
 _xg, _yg = _on_road_west(_GN0 - G_SLOPE, _GNX)            # ... where the top of the garden slope meets it
-_xw = 90.44                                          # R2 west edge at the garden's foot
+_xw = 90.44                                          # R2 west edge at the garden's foot (90.44 before the garden was moved)
+for _ in range(20):
+    _xw = r2_west(_GN0 + _GNX * _xw)
 
 
 def g_top(x):
@@ -518,18 +564,18 @@ def _r2_at_top():
 _xt, _yt = _r2_at_top()
 GSLOPE = Polygon([(_xg, _yg), (_xt, _yt), (_xw, g_n(_xw)), (_xr, _yr)])
 # the ramp's west edge carries both corners as vertices, so the outlines share them exactly
-R1 = Polygon([(mr(163.0), 163.0), (mr(205.0), 205.0), (mr(205.0) + 8.6, 205.0), (_xr, _yr), (_xg, _yg),
+R1 = Polygon([(mr(163.0), 163.0), (mr(R1_Y), R1_Y), (mr(R1_Y) + 8.6, R1_Y), (_xr, _yr), (_xg, _yg),
               (mr(163.0) + 8.6, 163.0)])
 _k = DROP / G_SLOPE
 GSLOPE_PLANE = [round(_k * (g_n(0.0) - G_SLOPE), 5), round(_k * 0.1547, 6), round(-_k, 6)]   # z = a + bx x + by y
 LOW = Polygon([(-460.0, 118.0), (R3_X[0], 118.0), (R3_X[0], 148.0), (R3_X[1], 148.0), (R3_X[1], FENCE_S),
-               (mr(FENCE_S), FENCE_S), (mr(205.0), 205.0), (mr(205.0) + 8.6, 205.0), (_xr, _yr),
+               (mr(FENCE_S), FENCE_S), (mr(R1_Y), R1_Y), (mr(R1_Y) + 8.6, R1_Y), (_xr, _yr),
                (_xw, g_n(_xw)), (bnd_x(240) - 7.0, 240.0), (bnd_x(240) + 3.0, 240.0), (460.0, 240.0), (460.0, 700.0),
                (-460.0, 700.0)])
 TERRAIN = [
     ('platform', platform, [PLAT_H, 0.0, 0.0]),
     ('plat_step', plat_step, [PLAT_H / 2, 0.0, 0.0]),
-    ('ramp_xuanfeng', R1, plane_y(163.0, 205.0, 0.0, -DROP)),
+    ('ramp_xuanfeng', R1, plane_y(163.0, R1_Y, 0.0, -DROP)),
     ('ramp_heping', R2, plane_y(200.0, 240.0, 0.0, -DROP)),
     ('ramp_courts', R3, plane_y(118.0, 148.0, 0.0, -DROP)),
     ('garden_slope', GSLOPE, GSLOPE_PLANE),
@@ -681,7 +727,7 @@ REAR_BALLS = [[round(CX + sg * dx, 2), y, r, h] for sg in (1, -1)
 # 附中·浮光掠影 2017, 0:44-0:57; owner 2026-12-16: add it). The video does not show where it is: GUESS the
 # north side of the east lobe, where no path or tree is in the way. Applied only to the output (water, rim,
 # walk, lawn, hedges), so every random placement above stays where it was.
-POND_ARM = box(62.1, 173.8, 64.9, 181.5)
+POND_ARM = box(62.1, 173.8 - GAR_N, 64.9, 181.5 - GAR_N)
 POND_D = POND.union(POND_ARM)
 _arm_cut = POND_ARM.buffer(0.45, join_style=2)
 
@@ -697,7 +743,7 @@ def _cut_arm(ps, keep=0.5):
         out += [q for q in getattr(d, 'geoms', [d]) if q.area > keep]
     return out
 _lawn_d = _cut_arm(lawn)
-POND_BRIDGE = {'x': [60.3, 66.7], 'y': 178.4, 'w': 2.0, 'rise': 0.6, 'banks': [61.65, 65.35]}
+POND_BRIDGE = {'x': [60.3, 66.7], 'y': _rnd(178.4 - GAR_N), 'w': 2.0, 'rise': 0.6, 'banks': [61.65, 65.35]}
 
 # owner 2026-12-16 (screenshot): the bare concrete between the library and the teaching building's west
 # wing, west of 和平门路, gets some green: a lawn with rounded corners (walks kept along the lane, the two
@@ -732,9 +778,53 @@ trees += [['cherry_0', 8.55, 105.7, 2.2, 1.0], ['cherry_1', 8.7, 98.9, 1.0, 1.0]
 # street). GUESS: its size.
 EAST_BED = box(7.55, 97.7, 9.6, 107.2)
 _lawn_d.append(EAST_BED)
+# owner 2026-12-23 (refs/teach_old/cherry_bench_se_corner.jpg): a park bench left of the big cherry (south of it, seen from
+# the road), its back to the building, on a kerbed piece of pavement. GUESS: the pavement's size.
+BENCH_PAD = box(7.55, 106.0, 10.2, 110.5).buffer(-0.5).buffer(0.5, join_style=1).intersection(box(0, 107.2, 20, 120))
+CHERRY_BENCH = [9.2, 108.55, -1.0, 0.1]                   # x, y, the way it faces (to the road)
 
+# ---------------------------------------------------------------- 五城路, east part (owner 2026-12-23, two photos)
+# North side: a kerbed strip along the colonnades (wucheng.py): a low natural hedge at the kerb, small round trees behind it
+# (lime-washed; some with purple-red leaves), one big old tree at its west start. South side: the lawn's row of big old
+# 国槐 that fork low into long limbs arching over the road, clipped box hedges and round shrubs before the iron fence.
+# The openings are at the doors of the 2号 (x -95.3) and the 1号 (x -105.1), see dorm_plan.py. GUESS: the exact number and places of the trees.
+WU_SEGS = [(-41.9, -31.0, 18.2), (-27.8, -17.4, 18.2), (-73.0, -49.0, 17.9), (-93.4, -76.0, 17.9),
+           (-103.5, -97.2, 17.9), (-150.0, -106.7, 17.7)]                      # x from, to, the strip's north edge
+WU_BIG = [-51.0, 18.5]                                    # the big tree in the strip
+WT = random.Random(2312)
+wu_hedge = []                                             # [module, x, y, turned]
+for x0_, x1_, y0_ in WU_SEGS:
+    _lawn_d.append(box(x0_, y0_, x1_, WU_N).buffer(-0.35).buffer(0.35, join_style=1))
+    n_ = int((x1_ - x0_ - 0.7) // 3.4)
+    for i in range(n_):
+        wu_hedge.append(['n', round((x0_ + x1_) / 2 + (i - (n_ - 1) / 2) * 3.4, 3), WU_N - 0.42, i % 2])
+    m_ = max(2, round((x1_ - x0_) / 4.9))
+    for i in range(m_):
+        x = x0_ + (x1_ - x0_) * (i + 0.5) / m_ + WT.uniform(-0.35, 0.35)
+        if abs(x - WU_BIG[0]) < 3.6:
+            continue
+        red = -108.0 < x < -76.0 and WT.random() < 0.42 or WT.random() < 0.06
+        trees.append(['strpr_0' if red else WT.choice(['strp_0', 'strp_1']), round(x, 2), round((y0_ + WU_N) / 2 - 0.12, 2),
+                      round(WT.uniform(0, 2 * math.pi), 3), round(WT.uniform(0.9, 1.08), 3)])
+trees.append(['huai_1', *WU_BIG, 0.15, 0.8])
+_k = 0
+for t in trees:                                           # the old row of round street trees -> the big 国槐, nearer the kerb
+    if t[0].startswith('broadw') and t[1] < 0 and t[2] < 30.0:
+        t[0] = ('huai_0', 'huai_1', 'huai_2')[_k % 3]
+        t[2] = round(28.05 + WT.uniform(-0.15, 0.25), 2)
+        t[3] = round(math.pi + WT.uniform(-0.5, 0.5), 3)       # (their open side is +y: turned to the road)
+        t[4] = round(WT.uniform(0.92, 1.08), 3)
+        _k += 1
+for cx_ in (-24.0, -38.0, -52.0, -66.0, -80.0, -94.0):
+    wu_hedge.append(['s', cx_, 30.15, 0])
+for cx_ in (-31.2, -44.6, -46.3, -59.2, -73.4, -86.6, -88.2):
+    trees.append([WT.choice(['shrub_0', 'shrub_1']), cx_, round(30.0 + WT.uniform(-0.25, 0.15), 2),
+                  round(WT.uniform(0, 2 * math.pi), 3), round(WT.uniform(1.15, 1.4), 3)])
+manholes.append([-56.0, 24.2, 0.012])                     # x, y, level (asphalt)
+
+_roads_all = roads.union(REAR_YARD.difference(unary_union(REAR_BEDS)))
 data = {
-    'roads': polys(roads.union(REAR_YARD.difference(unary_union(REAR_BEDS)))),
+    'roads': polys(_roads_all),
     'wucai': polys(wucai),
     'walk': [poly_json(q) for q in _cut_arm(polys_list(walk), 0.01)],
     'lawn': [poly_json(q) for p in _lawn_d for q in getattr(p.buffer(-KERB), 'geoms', [p.buffer(-KERB)])],
@@ -780,6 +870,9 @@ data = {
     'pingpong': pingpong,
     'flagpoles': flagpoles,
     'signpost': signpost,
+    'wu_hedge': wu_hedge,
+    'bench_pad': poly_json(BENCH_PAD),
+    'cherry_bench': CHERRY_BENCH,
     'wucheng_lamps': wucheng_lamps,
     'lib_lamps': lib_lamps,
     'stone_book': STONE_BOOK,

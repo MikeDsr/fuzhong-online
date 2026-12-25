@@ -12,6 +12,7 @@ export class FloorReflection {
   readonly rt: THREE.WebGLRenderTarget;
   private cam = new THREE.PerspectiveCamera();
   private texMat = new THREE.Matrix4();
+  private none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   private uni = {
     reflMap: { value: null as THREE.Texture | null },
     reflMatrix: { value: new THREE.Matrix4() },
@@ -37,6 +38,7 @@ export class FloorReflection {
   constructor(private renderer: THREE.WebGLRenderer, private scale = 0.5) {
     this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: true });
     this.rt.texture.generateMipmaps = false;
+    this.none.needsUpdate = true;
     this.uni.reflMap.value = this.rt.texture;
     this.uni.reflMatrix.value = this.texMat;
   }
@@ -120,7 +122,8 @@ uniform vec2 reflTexel;`)
     pm[2] = clip.x; pm[6] = clip.y; pm[10] = clip.z + 1 - 0.003; pm[14] = clip.w;
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
 
-    u.reflOn.value = 0;                              // the floor itself must not read the target it writes
+    u.reflOn.value = 0;                              // the floor itself must not read the target it writes,
+    u.reflMap.value = this.none;                     // nor have it bound (WebGL refuses to draw it, with a warning each time)
     u.reflPlaneY.value = y;
     const prevRT = r.getRenderTarget();
     const prevXr = r.xr.enabled;
@@ -133,6 +136,7 @@ uniform vec2 reflTexel;`)
     r.setRenderTarget(prevRT);
     r.xr.enabled = prevXr;
     r.shadowMap.autoUpdate = prevShadow;
+    u.reflMap.value = this.rt.texture;
     u.reflOn.value = 1;
     this.active = true;
   }

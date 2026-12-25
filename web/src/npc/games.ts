@@ -15,6 +15,14 @@ export const HOOP = {                       // basketball court A, north hoop (s
   ground: 0.04,
   free: [-125.5, 102.5] as [number, number],
 };
+/** Where the two basketball courts stand comes with the baked model (bake.json courts: [[ax, ay], [bx, by]]), so the pair
+ *  playing, the minigame and the map label always match it (owner 2026-12-23: the courts moved 5.5 m east). */
+export function placeCourts(c?: number[][]) {
+  if (!c || c.length < 2) return;
+  const dx = c[0][0] - HOOP.court[0];
+  HOOP.court[0] += dx; HOOP.rim[0] += dx; HOOP.board.x0 += dx; HOOP.board.x1 += dx;
+  HOOP.free[0] = c[1][0];
+}
 export const BAD = {                        // badminton court A (6.1 x 13.4, net across at y = 187)
   court: [-120.5, 187.0] as [number, number], w: 6.1, l: 13.4, netY: 187.0, netTop: 1.524, ground: -2.45,
 };

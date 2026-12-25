@@ -7,8 +7,10 @@ import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUti
 import { chunkMeshes } from './chunk';
 import { breather, pause } from './pace';
 import { PERF_OFF } from './perf';
+import { portals } from './portal';
 import { freeImage, sendTexture, type TexPacker } from './texpack';
 import { still, type Lods } from './lod';
+import { Dorm, dormSeats, frameMatrix, type DormMeta } from './dorm';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
@@ -19,6 +21,8 @@ export interface Collider {
   mesh: THREE.Mesh; // geometry.boundsTree is set; matrixWorld may change (doors)
   static?: boolean; // the merged ground/walls of a model: the camera and the shadow look at these
   furniture?: boolean; // classroom desks and chairs: not stepped onto, and passed closer (narrow aisles)
+  solid?: boolean;  // furniture the camera stays out of too (the dormitory's loft beds stand at its height)
+  off?: boolean;    // not there for now (dorm.ts: the storeys one is not on)
 }
 
 /** A classroom chair one can sit on (bake.json chairs): seat centre on the floor (three), the way it faces. */
@@ -116,14 +120,18 @@ export class World {
   colliders: Collider[] = [];
   doors: Door[] = [];
   seats: Seat[] = [];
+  courts?: number[][];          // the basketball courts' centres (bake.json, Blender x, y)
   staticCollider!: THREE.Mesh;
   /** 中 / 低: compresses the big textures on the card (texpack.ts). */
   packer: TexPacker | null = null;
   /** Lighter models for what is far (lod.ts). */
   lods: Lods | null = null;
+  /** What the windows of a hall do not show is left out (portal.ts; here for the tests). */
+  readonly portals = portals;
 
   constructor(private renderer: THREE.WebGLRenderer) {
     this.setupSky();
+    portals.install(this.scene);
   }
 
   private sky!: Sky;
@@ -176,6 +184,7 @@ export class World {
     const loader = new GLTFLoader().setDRACOLoader(draco);
     const meta = await get(`${dir}/bake.json`)
       .then((b) => JSON.parse(new TextDecoder().decode(b))).catch(() => ({}));
+    this.courts = meta.courts;
     const glb = await get(sceneFile);               // scene.glb, or scene_low.glb for the 低 tier (src/tier.ts)
     onStage('decode');
     const gltf = await loader.parseAsync(glb, `./${dir}/`);
@@ -196,6 +205,7 @@ export class World {
     await this.packer?.packAll(root);
     void this.lods?.add(root);
     still(root);
+    if (!PERF_OFF) portals.add(root);
     return gltf;
   }
 
@@ -230,6 +240,7 @@ export class World {
     const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.9, 1.95), vertexColors: true }));
     m.name = 'canteen_letters';
     this.scene.add(m);
+    if (!PERF_OFF) portals.add(m);
   }
 
   /** Takes the triangles whose middle lies in the box out of the collider pieces; returns them (null: none). */
@@ -278,6 +289,7 @@ export class World {
     // first steps at the gate stay smooth, owner 2026-12-22)
     this.colliders.push({ mesh: await this.mergeColliderSoft(staticGeos.filter((g) => !furn.includes(g))), static: true });
     if (furn.length) this.colliders.push({ mesh: await this.mergeColliderSoft(furn), furniture: true });
+    root.userData.frame = meta.frame;
     const first = this.doors.length;
     await this.addDoors(doorObjs);
     await pause();
@@ -296,6 +308,8 @@ export class World {
     await this.upload(root);
     void this.lods?.add(root);
     still(root);
+    if (meta.frame) portals.hall(meta.frame);                             // (what its windows do not show is not drawn)
+    if (dir.endsWith('/gym_in')) this.gymIn = true;                       // (its floor is there now: the street doors open)
     return root;
   }
 
@@ -401,6 +415,123 @@ export class World {
     return all;
   }
 
+  /**
+   * The dormitories' inside (assets/dorm_in): each module (a room, a corridor, a storey of a stair) was baked once, in place;
+   * here its triangles are told apart by the modules' boxes (bake.json 'dorm') and copied to every place: shared geometry and
+   * colliders, its doors one by one. dorm.ts decides what is drawn.
+   */
+  async loadDorm(dir: string, get: (rel: string) => Promise<ArrayBuffer>) {
+    const draco = new DRACOLoader().setDecoderPath('./draco/');
+    const loader = new GLTFLoader().setDRACOLoader(draco);
+    const meta = await get(`${dir}/bake.json`).then((b) => JSON.parse(new TextDecoder().decode(b)));
+    const gltf = await loader.parseAsync(await get(`${dir}/scene.glb`), `./${dir}/`);
+    const src = gltf.scene, dm = meta.dorm as DormMeta;
+    const { doorObjs } = await this.prepare(src, meta, dir, get);
+    src.updateMatrixWorld(true);
+    const F: Record<string, THREE.Matrix4> = {}, Finv: Record<string, THREE.Matrix4> = {};
+    for (const [k, f] of Object.entries(dm.frames)) { F[k] = frameMatrix(f); Finv[k] = F[k].clone().invert(); }
+    const names = Object.keys(dm.mods);
+    const boxes = names.flatMap((n) => dm.mods[n].b.map((b) => ({ n, f: dm.mods[n].f,
+      b: new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])) })));
+    const v = new THREE.Vector3();
+    const modOf = (x: number, y: number, z: number) => boxes.find((e) => e.b.containsPoint(v.set(x, y, z).applyMatrix4(Finv[e.f])))?.n;
+    // the triangles, module by module
+    const sets: Record<string, THREE.Mesh[]> = {}, walls: Record<string, THREE.BufferGeometry[]> = {}, furn: typeof walls = {};
+    for (const n of names) { sets[n] = []; walls[n] = []; furn[n] = []; }
+    const doorMeshes = new Set<THREE.Object3D>(doorObjs), meshes: THREE.Mesh[] = [];
+    src.traverse((o) => { if ((o as THREE.Mesh).isMesh && !doorMeshes.has(o)) meshes.push(o as THREE.Mesh); });
+    const breathe = breather();
+    for (const m of meshes) {
+      const g0 = m.geometry.index ? m.geometry : BufferGeometryUtils.mergeVertices(m.geometry);
+      const g = g0.clone();
+      await place(g, m.matrixWorld, breathe);
+      const pos = g.attributes.position, idx = g.index!, out: Record<string, number[]> = {};
+      for (let i = 0; i < idx.count; i += 3) {
+        if (i % 3000 === 0) await breathe();
+        const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
+        const n = modOf((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3,
+          (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3);
+        if (n) (out[n] ??= []).push(a, b, c);
+      }
+      for (const [n, ix] of Object.entries(out)) {
+        const gk = new THREE.BufferGeometry();
+        for (const [name, attr] of Object.entries(g.attributes)) gk.setAttribute(name, attr);     // shared vertices
+        gk.setIndex(ix);
+        const mk = new THREE.Mesh(gk, m.material);
+        mk.renderOrder = m.renderOrder;
+        mk.userData.baked = m.userData.baked;
+        sets[n].push(mk);
+        (/^vbaked|dorm_fur/.test(String(m.userData.baked)) ? furn : walls)[n].push(await soup(gk, null, breathe));
+      }
+    }
+    // the search trees
+    const col: Record<string, { geo: THREE.BufferGeometry; furniture: boolean }[]> = {};
+    for (const n of names) {
+      col[n] = [];
+      for (const [list, furniture] of [[walls[n], false], [furn[n], true]] as [THREE.BufferGeometry[], boolean][]) {
+        if (!list.length) continue;
+        const geo = BufferGeometryUtils.mergeGeometries(list);
+        (geo as any).boundsTree = await treeFor(geo);
+        col[n].push({ geo, furniture });
+      }
+    }
+    // the door leaves of each module (one search tree each, shared by all copies)
+    const leaves: Record<string, THREE.Object3D[]> = {};
+    for (const node of new Set(doorObjs.map((m) => this.doorRoot(m)!))) {
+      const c = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3()), n = modOf(c.x, c.y, c.z);
+      if (n) (leaves[n] ??= []).push(node);
+    }
+    const all = new THREE.Group();
+    all.name = 'dorm';
+    all.visible = false;
+    const dorm = new Dorm(all, dm), first = this.doors.length, T = new THREE.Matrix4();
+    for (const [i, [mod, f, ds, dt, dz, k]] of dm.place.entries()) {
+      await breathe();
+      const M = new THREE.Matrix4().multiplyMatrices(F[f], T.makeTranslation(ds, dt, dz)).multiply(Finv[dm.mods[mod].f]);
+      const group = new THREE.Group();
+      for (const m of sets[mod]) {
+        const c = new THREE.Mesh(m.geometry, m.material);
+        c.renderOrder = m.renderOrder;
+        c.userData.baked = m.userData.baked;
+        group.add(c);
+      }
+      M.decompose(group.position, group.quaternion, group.scale);
+      all.add(group);
+      const b = f[0], toB = new THREE.Matrix4().multiplyMatrices(Finv[b], M).multiply(F[dm.mods[mod].f]);
+      const colliders: Collider[] = col[mod].map(({ geo, furniture }) => {
+        const mesh = new THREE.Mesh(geo);
+        mesh.visible = false;
+        M.decompose(mesh.position, mesh.quaternion, mesh.scale);
+        mesh.updateMatrixWorld(true);
+        return { mesh, off: true, ...(furniture ? { furniture, solid: /^r/.test(mod) } : { static: true }) };
+      });
+      this.colliders.push(...colliders);
+      const from = this.doors.length, copies: THREE.Mesh[] = [];
+      for (const node of leaves[mod] ?? []) {
+        const c = node.clone(true);
+        c.name = `${node.name}_p${i}`;
+        T.multiplyMatrices(M, node.matrixWorld).decompose(c.position, c.quaternion, c.scale);
+        all.add(c);
+        c.updateMatrixWorld(true);
+        c.traverse((o) => { if ((o as THREE.Mesh).isMesh) copies.push(o as THREE.Mesh); });
+      }
+      await this.addDoors(copies);
+      this.seats.push(...dormSeats(dm.seats[mod] ?? [], M, F[dm.mods[mod].f], group));
+      dorm.places.push({ mod, b, k, group, colliders, doors: this.doors.slice(from),
+        boxes: dm.mods[mod].b.map((q) => new THREE.Box3(new THREE.Vector3(q[0], q[1], q[2]), new THREE.Vector3(q[3], q[4], q[5])).applyMatrix4(toB)) });
+    }
+    this.scene.add(all);
+    await pause();
+    this.batchDoors(all, this.doors.slice(first));
+    await this.upload(all);
+    void this.lods?.add(all);
+    still(all);
+    for (const b of Object.keys(dm.floors)) dorm.ways[b] = this.doors.filter((d) => d.obj.name.startsWith(`door_dorm${b}_in`));
+    dorm.ready();
+    this.dormIn = true;
+    return dorm;
+  }
+
   /** Baked materials to their web versions; static geometry (world space) for the collider; door meshes. */
   private async prepare(root: THREE.Object3D, meta: any, dir: string, get: (rel: string) => Promise<ArrayBuffer>) {
     const s = Number(meta.hdrScale ?? 8);
@@ -453,7 +584,8 @@ export class World {
         // 教学楼 interior: the atrium's LED screen and the class signs, glowing (not lit by anything)
         const map = src.map ?? src.emissiveMap;
         if (map) map.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-        mesh.material = new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.25, 1.25, 1.25), fog: true });
+        const k = name.startsWith('led_gym') ? 0.55 : 1.25;                 // (the gym's big ones keep their colours: photos)
+        mesh.material = new THREE.MeshBasicMaterial({ map, color: new THREE.Color(k, k, k), fog: true });
       } else if (name.startsWith('door_label')) {
         // the fire doors' printed label: on the leaf, unlit; dimmed to sit with the baked surfaces around it
         mesh.material = new THREE.MeshBasicMaterial({ map: src.map, color: new THREE.Color(0.32, 0.32, 0.32), fog: true });
@@ -580,17 +712,18 @@ export class World {
       await breathe();
       if (node.name.includes('curtain')) continue;   // door curtains (toilets): soft, one walks through them
       const g = m.geometry;
-      (g as any).boundsTree = new MeshBVH(g);
+      (g as any).boundsTree ??= new MeshBVH(g);      // (the dormitory's doors share theirs)
       this.colliders.push({ mesh: m });
       if (seen.has(node)) continue;
       seen.add(node);
       const swingDeg = Number(node.userData.door_swing ?? 85);
       const box = new THREE.Box3().setFromObject(node);
       const n = node.name;
-      const label = n.startsWith('door_teach') || n.startsWith('door_canteen') ? '玻璃门'
+      const label = n.startsWith('door_teach') || n.startsWith('door_canteen') || /^door_dorm\d/.test(n) ? '玻璃门'
+        : n.startsWith('door_dorm') ? '寝室门'
         : n.startsWith('door_tin_stair') || n.startsWith('door_tin_es') || /^door_tin_w[0-3]_/.test(n) ? '防火门'
         : n.startsWith('door_tin_wcs') ? '隔间门' : n.startsWith('door_tin_roof') ? '楼顶门' : n.startsWith('door_tin_east') ? '铁门'
-        : n.startsWith('door_tin') ? '教室门' : '铁门';
+        : n.startsWith('door_tin') ? '教室门' : n.startsWith('door_gym') ? '体育馆门' : '铁门';
       // the fire doors of the stairs and corridor ends stand open (owner 2026-12-21); E still shuts them
       const open = label === '防火门' ? 1 : 0;
       this.doors.push({
@@ -632,7 +765,8 @@ export class World {
     for (const { mat, parts } of groups.values()) {
       if (parts.length < 2 || Object.keys(parts[0].mesh.geometry.morphAttributes).length) continue;
       let nv = 0, ni = 0;
-      for (const { mesh } of parts) {
+      const ids = new Map<THREE.BufferGeometry, number>();             // (a leaf copied to many rooms is stored once)
+      for (const mesh of new Map(parts.map((p) => [p.mesh.geometry, p.mesh])).values()) {
         nv += mesh.geometry.attributes.position.count;
         ni += mesh.geometry.index ? mesh.geometry.index.count : 0;
       }
@@ -641,7 +775,9 @@ export class World {
       batch.renderOrder = parts[0].mesh.renderOrder;
       batch.frustumCulled = false;                   // (each part is culled on its own)
       for (const p of parts) {
-        const id = batch.addInstance(batch.addGeometry(p.mesh.geometry));
+        let geo = ids.get(p.mesh.geometry);
+        if (geo === undefined) ids.set(p.mesh.geometry, geo = batch.addGeometry(p.mesh.geometry));
+        const id = batch.addInstance(geo);
         batch.setMatrixAt(id, mtx.multiplyMatrices(rootInv, p.mesh.matrixWorld));
         (p.door.parts ??= []).push({ batch, id, mesh: p.mesh });
         p.mesh.visible = false;
@@ -685,25 +821,47 @@ export class World {
   seatNear(p: THREE.Vector3, reach = 0.95): Seat | null {
     let best: Seat | null = null, bd = reach;
     for (const s of this.seats) {
-      if (Math.abs(s.p.y - p.y) > 0.6 || !s.room.visible || !s.room.parent?.visible) continue;
-      const d = Math.hypot(s.p.x - p.x, s.p.z - p.z);
+      const dx = s.p.x - p.x;
+      if (dx >= bd || -dx >= bd || Math.abs(s.p.y - p.y) > 0.6 || !s.room.visible || !s.room.parent?.visible) continue;
+      const d = Math.hypot(dx, s.p.z - p.z);
       if (d < bd) { bd = d; best = s; }
     }
     return best;
   }
 
+  /** Does a door whose name starts with prefix stand open? */
+  doorOpen(prefix: string) { return this.doors.some((d) => d.t > 0 && d.obj.name.startsWith(prefix)); }
+
   /** Doors whose leaves share a gate: toggle all leaves near the player together, and every leaf of the
    * same door (names door_x_0, door_x_1: the two leaves of a double door). */
-  toggleDoorsNear(p: THREE.Vector3, radius = 2.4) {
-    const near = this.doors.filter((d) => d.center.distanceTo(p) < radius);
-    if (!near.length) return false;
+  toggleDoorsNear(p: THREE.Vector3, facing: number, radius = 2.4) {
+    const one = this.doorNear(p, facing, radius);
+    if (!one) return false;
+    if (one.label === '寝室门') { one.target = one.target < 0.5 ? 1 : 0; return true; }
+    const near = this.doors.filter((d) => this.opens(d) && d.center.distanceTo(p) < radius);
     const open = near[0].target < 0.5;
     const groups = new Set(near.map((d) => d.group));
     for (const d of this.doors) if (groups.has(d.group)) d.target = open ? 1 : 0;
     return true;
   }
 
-  doorNear(p: THREE.Vector3, radius = 2.4) {
-    return this.doors.find((d) => d.center.distanceTo(p) < radius) ?? null;
+  /** The dormitories' street doors stay shut until their inside is there (behind them is an empty shell without floors). */
+  private dormIn = false;
+  private gymIn = false;                             // (the gym's likewise)
+  private opens(d: Door) { return d.label !== '寝室门' && (this.dormIn || !d.obj.name.startsWith('door_dorm')) &&
+    (this.gymIn || !d.obj.name.startsWith('door_gym')); }
+
+  /** facing: the dormitory's doors stand close together on both sides of a narrow corridor: there the one looked at. */
+  doorNear(p: THREE.Vector3, facing: number, radius = 2.4) {
+    const first = this.doors.find((d) => this.opens(d) && d.center.distanceTo(p) < radius);
+    if (first) return first;
+    const x = p.x - Math.sin(facing) * 0.7, z = p.z - Math.cos(facing) * 0.7;
+    let best: Door | null = null, bd = 1.7;
+    for (const d of this.doors) {
+      if (d.label !== '寝室门' || Math.abs(d.center.y - p.y - 1.05) > 1) continue;
+      const r = Math.hypot(d.center.x - x, d.center.z - z);
+      if (r < bd) { bd = r; best = d; }
+    }
+    return best;
   }
 }

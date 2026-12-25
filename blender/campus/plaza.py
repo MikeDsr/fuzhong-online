@@ -21,7 +21,7 @@ from cbuild import MB, mat
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEX = os.path.join(HERE, 'tex')
 D = json.load(open(os.path.join(HERE, 'plaza.json')))
-TEX_SIZE = {'paving_wucai': 6.784, 'asphalt': 4.0, 'grass': 3.0, 'soil': 3.0, 'granite': 2.0, 'tile_block': 1.2}
+TEX_SIZE = {'paving_wucai': 6.784, 'asphalt': 4.0, 'grass': 3.0, 'soil': 3.0, 'granite': 2.0, 'tile_block': 1.2, 'tile_dorm': 3.2, 'tile_pink': 3.2}
 
 Z_ROAD, Z_PAVE, Z_LAWN, Z_KERB = 0.012, 0.03, 0.13, 0.16
 
@@ -101,7 +101,7 @@ def build(M, C):
     granite = detail_mat('granite', 0.7)
     # roads
     r = MB('plaza_roads', [detail_mat('asphalt', 0.85)], C)
-    for p in D['roads']:
+    for p in D['roads']:                      # one surface everywhere (owner 2026-12-24: a lighter 五城路 broke off at the main road)
         slab(r, p, Z_ROAD)
     weld(r)
     detail_uv(r)
@@ -121,6 +121,19 @@ def build(M, C):
         slab(g, q, Z_LAWN, None, 0)
     for q in D['kerb']:
         slab(g, q, Z_KERB, 0.0, 1, wall_bot=Z_LAWN)
+    # the piece of pavement under the bench by the cherry: granite inside a kerb (the lawn bed's kerb closes its north side)
+    if 'bench_pad' in D:
+        slab(g, D['bench_pad'], Z_LAWN, None, 1)
+        ring = D['bench_pad']['ext'][0]
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            a, b = Vector((*a, 0)), Vector((*b, 0))
+            if a.y < 107.21 and b.y < 107.21:
+                continue
+            q = [a.to_2d(), b.to_2d()]
+            n_ = Vector((b.y - a.y, -(b.x - a.x))).normalized()
+            for z0, z1, o0, o1 in ((0.0, Z_KERB, 0.0, 0.0), (Z_KERB, Z_KERB, 0.0, -0.12), (Z_KERB, Z_LAWN, -0.12, -0.12)):
+                P = [(*(q[0] + n_ * o0), z0), (*(q[1] + n_ * o0), z0), (*(q[1] + n_ * o1), z1), (*(q[0] + n_ * o1), z1)]
+                g.bm.faces.new([g.bm.verts.new(v) for v in P]).material_index = 1
     weld(g)
     detail_uv(g)
     g.finish(recalc=False)
@@ -168,8 +181,8 @@ def objects(M, C, granite):
     TEX_SIZE.setdefault('manhole', 1.0)
     mh = MB('plaza_manholes', [detail_mat('manhole', 0.6)], C)
     uvl = mh.bm.loops.layers.uv.new('detail')
-    for x, y in D['manholes']:
-        ring = [mh.bm.verts.new((x + 0.42 * math.cos(a), y + 0.42 * math.sin(a), Z_PAVE + 0.006))
+    for x, y, *zm in D['manholes']:
+        ring = [mh.bm.verts.new((x + 0.42 * math.cos(a), y + 0.42 * math.sin(a), (zm[0] if zm else Z_PAVE) + 0.006))
                 for a in [2 * math.pi * k / 32 for k in range(32)]]
         fc = mh.bm.faces.new(ring)
         for lp, k in zip(fc.loops, range(32)):

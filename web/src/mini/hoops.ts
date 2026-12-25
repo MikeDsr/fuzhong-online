@@ -17,9 +17,9 @@ import { applyPose, blob, followCamera, Hud, type MeetHooks, separate, wrap } fr
  * Played at the hoop where the two were playing (they step out for it); everything else carries on.
  */
 const GROUND = HOOP.ground;
-const X0 = -117.2, X1 = -103.8, Z_END = -89.8, Z_MID = -104.0;    // the half court, three.js frame
+const HALF_W = 6.7, Z_END = -89.8, Z_MID = -104.0;    // the half court, three.js frame
 const THREE_PT = 6.75;
-const TOP = new THREE.Vector3(RIM.x, GROUND, RIM.z - 6.8);
+const TOP = new THREE.Vector3(0, GROUND, RIM.z - 6.8);      // (x: RIM.x, set when a game starts)
 const POSS = 10;
 
 type Phase = 'setup' | 'play' | 'flight' | 'result' | 'end';
@@ -98,7 +98,7 @@ export class Hoops {
     this.phase = 'setup'; this.t = 0; this.charge = -1; this.npcGather = -1; this.jumpAt = -10;
     this.hist = []; this.hisVel.set(0, 0, 0); this.modeUntil = 0;
     const off = this.attack ? this.me : this.him, def = this.attack ? this.him : this.me;
-    off.pos.copy(TOP).add(new THREE.Vector3((Math.random() - 0.5) * 2, 0, 0));
+    off.pos.copy(TOP).setX(RIM.x).add(new THREE.Vector3((Math.random() - 0.5) * 2, 0, 0));
     const toRim = RIM.clone().setY(GROUND).sub(off.pos).normalize();
     def.pos.copy(off.pos).addScaledVector(toRim, 1.5);
     off.yaw = def.yaw + Math.PI;
@@ -163,7 +163,7 @@ export class Hoops {
     }
     // keep both in the half court and apart
     for (const b of [me, him]) {
-      b.pos.x = THREE.MathUtils.clamp(b.pos.x, X0, X1);
+      b.pos.x = THREE.MathUtils.clamp(b.pos.x, RIM.x - HALF_W, RIM.x + HALF_W);
       b.pos.z = THREE.MathUtils.clamp(b.pos.z, Z_MID, Z_END);
     }
     separate(me.pos, him.pos, 0.62);

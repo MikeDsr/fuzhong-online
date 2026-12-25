@@ -22,11 +22,17 @@ if errorlevel 1 (echo rooms bake failed %ERRORLEVEL% > out\campus\bake_done.txt 
 echo [2d/3] Baking the canteen interior... log: out\campus\bake_canteen.log
 "%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --only canteen_in --out web\public\assets\canteen_in --res 4096 --samples 384 > out\campus\bake_canteen.log 2>&1
 if errorlevel 1 (echo canteen bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Canteen bake failed, see out\campus\bake_canteen.log & pause & exit /b 1)
+echo [2e/3] Baking the dormitories' interior... log: out\campus\bake_dorm.log
+"%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --only dorm_in --out web\public\assets\dorm_in --res 4096 --samples 384 > out\campus\bake_dorm.log 2>&1
+if errorlevel 1 (echo dorm bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Dormitory bake failed, see out\campus\bake_dorm.log & pause & exit /b 1)
+echo [2f/3] Baking the gym's interior... log: out\campus\bake_gym.log
+"%BLENDER%" -b out\campus\campus.blend -P blender\tools\bake_export.py -- --only gym_in --out web\public\assets\gym_in --res 4096 --samples 384 > out\campus\bake_gym.log 2>&1
+if errorlevel 1 (echo gym bake failed %ERRORLEVEL% > out\campus\bake_done.txt & echo Gym bake failed, see out\campus\bake_gym.log & pause & exit /b 1)
 echo [3/3] Slimming the model for the web (drops data the web never uses; the picture stays the same),
 echo       then measuring where NPCs can walk (web\public\assets\campus\nav.png)...
 pushd web
 if not exist node_modules\@gltf-transform\core call npm install --no-audit --no-fund
-call npm run slim
+call npm run slim -- public/assets/gym_in/scene.glb
 set SLIM=%ERRORLEVEL%
 if %SLIM%==0 call npm run nav
 if %SLIM%==0 set SLIM=%ERRORLEVEL%

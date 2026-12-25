@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Input, isTouch } from './input';
+import type { Dorm } from './dorm';
 import { World } from './world';
 import { Player } from './player';
 import { loadTrees } from './trees';
@@ -16,6 +17,7 @@ import { LocalAccounts } from './account';
 import { Panel } from './panel';
 import { Nav } from './npc/nav';
 import { Crowd } from './npc/crowd';
+import { HOOP, placeCourts } from './npc/games';
 import { Hoops } from './mini/hoops';
 import { Rally } from './mini/rally';
 import { Pong } from './mini/pong';
@@ -175,7 +177,9 @@ async function boot() {
     const map = minimap.load(dl.json('assets/campus/map.json')).catch(() => {});
     await scene;
     progress(0.95, '正在种树…');
+    placeCourts(world.courts);                          // (before the NPCs: they stand on it)
     await Promise.all([loadTrees(world.scene, world.colliders, get, world.lods), map]);
+    minimap.moveLabel('篮球场', (HOOP.court[0] + HOOP.free[0]) / 2);
     grass = new Grass(renderer, world.scene, tier.grass);
     // NPCs: they need the walkable grid; without it (an old bake) the campus is simply empty
     if (!/[?&]npc=0/.test(location.search)) {          // (?npc=0: an empty campus, for screenshot checks)
@@ -256,7 +260,32 @@ async function interiors(campus: boolean, dl: Downloads) {
           if (m.isMesh && /lbaked_cin_floor/.test(String(m.userData?.baked ?? ''))) refl.patch(m.material as THREE.MeshBasicMaterial, 0.75);
         });
         shaders(r);
-      }).catch((e) => console.warn('canteen interior not loaded:', e));
+      }).catch((e) => console.warn('canteen interior not loaded:', e))
+      // and the dormitories'
+      .then(() => dl.has('assets/dorm_in/scene.glb') ? world.loadDorm('assets/dorm_in', get) : null)
+      .then((r) => {
+        if (!r) return;
+        const seen = new Set<unknown>();                       // (the copies share their materials)
+        r.root.traverse((o) => {
+          const m = o as THREE.Mesh;
+          const k = /lbaked_dorm_(floor|rfloor)/.exec(String(m.userData?.baked ?? ''))?.[1];
+          if (m.isMesh && k && !seen.has(m.material)) { seen.add(m.material); refl.patch(m.material as THREE.MeshBasicMaterial, k === 'floor' ? 0.5 : 0.3); }
+        });
+        dorm = r;
+        shaders(r.root);
+      }).catch((e) => console.warn('dormitories not loaded:', e))
+      // and the 体育馆
+      .then(() => dl.has('assets/gym_in/scene.glb') ? world.loadPart('assets/gym_in', get, true) : null)
+      .then((r) => {
+        if (!r) return;
+        r.traverse((o) => {
+          const m = o as THREE.Mesh;
+          const k = /lbaked_gym_(wood|green|tile)/.exec(String(m.userData?.baked ?? ''))?.[1];
+          if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'wood' ? 0.45 : k === 'tile' ? 0.6 : 0.18);
+        });
+        gym = r;
+        shaders(r);
+      }).catch((e) => console.warn('gym interior not loaded:', e));
   }
 }
 /**
@@ -290,6 +319,8 @@ let mini: Hoops | Rally | Pong | null = null;    // a minigame in progress
 let interior: THREE.Object3D | null = null;       // 教学楼 interior (assets/teach_in), loaded after the start
 let rooms: THREE.Object3D | null = null;          // its classrooms' furniture (assets/teach_cls)
 let canteen: THREE.Object3D | null = null;        // 餐厅 interior (assets/canteen_in)
+let dorm: Dorm | null = null;                     // 1号 / 2号学生公寓 (assets/dorm_in)
+let gym: THREE.Object3D | null = null;            // 体育馆 inside (assets/gym_in)
 const refl = new FloorReflection(renderer, 0.5);  // mirror for the interior's polished floors (not on 低)
 let groundY = 0;
 let indoor = 0;                                   // 0 outside .. 1 inside the teaching building (eased)
@@ -303,10 +334,11 @@ const BASE_EXPOSURE = renderer.toneMappingExposure;
  */
 const lightAt = new THREE.Vector3(Infinity, 0, 0);
 function updateInterior(dt: number, p: THREE.Vector3) {
-  if (!interior && !canteen) return;
+  if (!interior && !canteen && !dorm && !gym) return;
   const jumped = !(lightAt.distanceTo(p) < 8);
   lightAt.copy(p);
-  const inCanteen = updateCanteen(p);
+  const inCanteen = updateCanteen(p), inDorm = !!dorm?.update(p), inGym = updateGym(p);
+  player.camRoom = inDorm ? dorm!.room : null;
   const near = (v: THREE.Vector3) => v.x > 6 && v.x < 126 && -v.z > 80 && -v.z < 124 && v.y < 30;
   if (interior) interior.visible = near(p) || near(camera.position);
   if (rooms) {
@@ -327,8 +359,8 @@ function updateInterior(dt: number, p: THREE.Vector3) {
     (bx > 10.2 && bx < 12.7 && by > 96 && by < 100.85) ||
     (bx > 85.5 && bx < 121.7 && by > 95.1 && by < 114.7 && (p.y > 8.2 || bx < 88.5 || bx > 99)) ||
     (bx > 112.7 && bx < 121.7 && by > 86.6 && by < 114.7));
-  if (inside || inCanteen) gain = inCanteen ? CANTEEN_GAIN : 2.0;
-  indoor += ((inside || inCanteen ? 1 : 0) - indoor) * (jumped ? 1 : Math.min(1, dt * 1.2));
+  if (inside || inCanteen || inDorm || inGym) gain = inCanteen ? CANTEEN_GAIN : inDorm ? 2.8 : inGym ? 1.8 : 2.0;
+  indoor += ((inside || inCanteen || inDorm || inGym ? 1 : 0) - indoor) * (jumped ? 1 : Math.min(1, dt * 1.2));
   renderer.toneMappingExposure = BASE_EXPOSURE * (1 + gain * indoor);
 }
 let gain = 2.0;                                   // how much brighter the view gets inside (教学楼 2.0)
@@ -343,6 +375,20 @@ function updateCanteen(p: THREE.Vector3) {
   const x = p.x, y = -p.z;
   return (p.y > 0.3 && p.y < 8.3 && x > -161 && x < -125.4 && y > 59 && y < 82.1) ||
     (p.y >= 8.3 && p.y < 12.6 && ((x > -151 && x < -124 && y > 59 && y < 68.65) || (x > -141.7 && x < -124 && y > 59 && y < 82.1) || (x >= -125.2 && x < -112.7 && y > 56.5 && y < 81.9)));
+}
+
+/** The 体育馆: drawn close by (further off while one of its doors stands open: its windows are opaque from outside). Returns whether p is
+ * inside. bake.json `frame`: the hall's corner of origin, the way of its long side (Blender), its size. */
+function updateGym(p: THREE.Vector3) {
+  const f = gym?.userData.frame as { o: number[]; x: number[]; w: number; l: number } | undefined;
+  if (!gym || !f) return false;
+  const within = (v: THREE.Vector3, m: number) => {
+    const dx = v.x - f.o[0], dy = -v.z - f.o[1], a = dx * f.x[0] + dy * f.x[1], b = -dx * f.x[1] + dy * f.x[0];
+    return a > -m && a < f.w + m && b > -m && b < f.l + m;
+  };
+  const m = world.doorOpen('door_gym') ? 34 : 9;
+  gym.visible = within(p, m) || within(camera.position, m);
+  return p.y < 20 && within(p, -0.2);
 }
 
 // ---- playing / menu. The menu opens on Tab, on Esc (the browser frees the mouse; we follow it), on ≡
@@ -539,7 +585,7 @@ renderer.setAnimationLoop(() => {
   if (f.use) {
     // E: stand up; else open the door in front; else sit on the nearest classroom chair
     if (player.seat) { if (piano.active) leavePiano(); else player.stand(); }
-    else if (!world.toggleDoorsNear(player.pos)) {
+    else if (!world.toggleDoorsNear(player.pos, player.yaw)) {
       const s = world.seatNear(player.pos);
       if (s?.piano) sitPiano(s);
       else if (s) player.sit(s);
@@ -565,7 +611,7 @@ renderer.setAnimationLoop(() => {
     crowd.update(dt, camera, player.pos, input.enabled);
   }
 
-  const door = input.enabled && !player.seat ? world.doorNear(player.pos) : null;
+  const door = input.enabled && !player.seat ? world.doorNear(player.pos, player.yaw) : null;
   const seat = input.enabled && !door && !game && !player.seat ? world.seatNear(player.pos) : null;
   const prompt = $('prompt');
   const unlocked = input.enabled && !isTouch && !document.pointerLockElement;
@@ -593,7 +639,9 @@ renderer.setAnimationLoop(() => {
   grass?.update(clock.elapsedTime, camera.position, player.pos);
   minimap.update(player.pos, player.yaw);
   if (player.onGround) groundY = player.pos.y;
-  refl.update(world.scene, camera, (interior?.visible || canteen?.visible) && indoor > 0.3 && tier.tier !== 'low' ? groundY : null);
+  // (in the gym the mirror stays at the court, also for one up in the stands)
+  const mirrorY = gym?.visible && updateGym(player.pos) ? (gym.userData.frame.o as number[])[2] : groundY;
+  refl.update(world.scene, camera, (interior?.visible || canteen?.visible || dorm?.root.visible || gym?.visible) && indoor > 0.3 && tier.tier !== 'low' ? mirrorY : null);
   renderer.render(world.scene, camera);
   perf.end();
   fpsAcc += dt; fpsN++;
@@ -611,4 +659,4 @@ boot().catch((e) => {
 });
 
 // debug handle for automated checks in dev builds
-if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, piano, sitPiano };
+if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, piano, sitPiano, dorm: () => dorm };

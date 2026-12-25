@@ -204,6 +204,26 @@ def foliage(name, kind, n=1024, seed=5):
                     for s in (-1, 1):
                         _leaf(d, px, py, a + s * r.uniform(0.9, 1.3), q * 0.075, q * 0.022, _shade(base, r), r)
                 _leaf(d, x1, y1, a, q * 0.08, q * 0.024, _shade(base, r), r)
+        elif kind in ('huai', 'purple'):          # 五城路 (owner 2026-12-23): light, airy sprays with the sun coming through;
+            # 'purple' = the purple-red leaved small trees between them, a few green leaves among them
+            base = _srgb((0.13, 0.245, 0.048) if kind == 'huai' else (0.105, 0.030, 0.034))
+            other = _srgb((0.215, 0.34, 0.075) if kind == 'huai' else (0.21, 0.052, 0.050))
+            twig = _srgb((0.10, 0.085, 0.05) if kind == 'huai' else (0.07, 0.035, 0.03))
+            for _ in range(13):
+                a = r.uniform(0, 2 * math.pi)
+                L = q * r.uniform(0.22, 0.38)
+                x0, y0 = c[0] + r.uniform(-0.07, 0.07) * q, c[1] + r.uniform(-0.07, 0.07) * q
+                x1, y1 = x0 + L * math.cos(a), y0 + L * math.sin(a)
+                d.line([(x0, y0), (x1, y1)], fill=twig + (255,), width=max(2, S))
+                col = other if r.random() < 0.3 else base
+                m = r.randint(6, 8)
+                for k in range(m):
+                    t = (k + 0.6) / (m + 0.3)
+                    px, py = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+                    for s in (-1, 1):
+                        _leaf(d, px, py, a + s * r.uniform(0.85, 1.25), q * 0.068, q * (0.021 if kind == 'huai' else 0.027),
+                              _shade(col, r), r)
+                _leaf(d, x1, y1, a, q * 0.07, q * 0.024, _shade(col, r), r)
         elif kind == 'fan':                       # 银杏: fan-shaped leaves
             base = _srgb((0.16, 0.20, 0.03))
             for _ in range(70):
@@ -333,6 +353,50 @@ def tile_block(n=1024):
     save('tile_block', np.stack([v * 0.99, v, v * 1.01], -1))
 
 
+def tile_dorm(n=2048):
+    """The big split-faced tiles of the buildings along 五城路 (refs/dorm/story_dorm2_front.jpg, refs/wucheng_road/), 400 x 200
+    mm in running bond: warm light grey, every tile its own tone and its own rough face (shaded from above, as the sky lights a
+    wall), deep dark joints, rain streaks and grime over it all. The texture covers 3.2 m. (Warmer than on the photos: these
+    fronts lie in the shade all day and the blue sky light takes the warmth out again.)"""
+    S = 3.2
+    ys, xs = np.mgrid[0:n, 0:n]
+    x, y = (xs + 0.5) / n * S, (ys + 0.5) / n * S
+    row = np.floor(y / 0.20).astype(int)
+    xo = x + np.where(row % 2 == 1, 0.20, 0.0)
+    col = np.floor(xo / 0.40).astype(int) % 8
+    fx, fy = xo / 0.40 - np.floor(xo / 0.40), y / 0.20 - np.floor(y / 0.20)
+    g = np.random.default_rng(41)
+    tone, hue, tilt = (g.uniform(-1, 1, size=(16, 8))[row % 16, col] for _ in range(3))
+    ky, kx = np.fft.fftfreq(n)[:, None] * n, np.fft.rfftfreq(n)[None] * n
+
+    def noise(w):                                             # tileable, unit variance; w: weight over the cycles per tile
+        f = np.fft.irfft2(np.fft.rfft2(g.standard_normal((n, n))) * w, s=(n, n))
+        return f / f.std()
+    k = np.sqrt(kx * kx + ky * ky)
+    edge = np.minimum(np.minimum(fx, 1 - fx) * 0.40, np.minimum(fy, 1 - fy) * 0.20)
+    edge = edge + 0.0012 * noise(np.exp(-((k - 90) / 50) ** 2))         # chipped, not ruled
+    # height of the split face (mm): lumps, chips, fine grain; rounded off towards the joint
+    ht = 1.5 * noise(np.exp(-((k - 26) / 16) ** 2)) + 0.9 * noise(np.exp(-((k - 75) / 40) ** 2)) + 0.28 * noise(np.exp(-((k - 260) / 130) ** 2))
+    ht = ht * np.clip((edge - 0.006) / 0.03, 0.15, 1) + 5.0 * np.clip((edge - 0.005) / 0.010, 0, 1) ** 0.6
+    mm = S * 1000 / n
+    slope = (np.roll(ht, -1, 0) - np.roll(ht, 1, 0)) / (2 * mm)          # > 0: facing up, to the sky
+    side = (np.roll(ht, -1, 1) - np.roll(ht, 1, 1)) / (2 * mm)
+    v = 0.46 * (1 + 0.085 * tone + 0.03 * tilt * (fy - 0.5))
+    v = v * np.clip(1 + 0.55 * np.clip(slope, -0.9, 0.7) + 0.12 * np.clip(side, -1, 1), 0.35, 1.35)
+    v = v * (1 + 0.025 * noise(np.exp(-((k - 420) / 200) ** 2)))
+    joint = np.clip((0.0065 - edge) / 0.0025, 0, 1)
+    v = v * (1 - joint) + joint * (0.085 + 0.02 * noise(np.exp(-((k - 200) / 120) ** 2)))
+    v = v * (1 - 0.30 * np.exp(-(((1 - fy) * 0.20 - 0.004) / 0.006) ** 2) * (1 - joint))   # dirt on the lower lip
+    streak = noise(np.exp(-(ky / 2.2) ** 2) * np.exp(-((np.abs(kx) - 26) / 22) ** 2))        # rain, running down
+    cloud = noise(np.exp(-((k - 3.5) / 2.0) ** 2))
+    v = v * (1 - 0.055 * np.clip(streak, 0, 2.5) + 0.03 * cloud)
+    grime = np.clip(0.5 + 0.35 * cloud + 0.35 * streak, 0, 1)
+    warm = 0.075 + 0.014 * hue
+    save('tile_dorm', np.clip(np.stack([v * (1.0 + warm), v * (0.985 + 0.004 * hue), v * (0.885 - 0.014 * hue - 0.02 * grime)], -1), 0, 1))
+    # the pink ones of the 国际教育中心's middle (refs/dorm/story_wucheng_colonnade.jpg)
+    save('tile_pink', np.clip(np.stack([v * 0.98, v * (0.63 - 0.02 * hue), v * (0.60 - 0.02 * grime)], -1), 0, 1))
+
+
 def bark(n=512):
     ys, xs = np.mgrid[0:n, 0:n]
     fur = noise(n, 40, 3)
@@ -353,3 +417,6 @@ if __name__ == '__main__':
     bark()
     foliage('leaf_blossom', 'blossom', seed=12)           # (after the others: the shared noise rng is unchanged)
     tile_block()
+    foliage('leaf_huai', 'huai', seed=13)
+    foliage('leaf_purple', 'purple', n=512, seed=14)
+    tile_dorm()

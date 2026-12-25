@@ -37,6 +37,12 @@ SPECIES = {
     'bamboo': dict(leaf='leaf_bamboo', height=(5.0, 7.0), culms=(14, 22), card=(0.7, 1.0)),
     'cherry': dict(leaf='leaf_blossom', height=(7.6, 8.4), trunk=(2.0, 2.3), crown=(3.8, 4.4), cards=2600,
                    card=(0.5, 0.78), limbs=(3, 4), r0=(0.14, 0.17), tint=(1.0, 1.0, 1.0), ao0=0.62),
+    # 五城路 (owner 2026-12-23, refs/wucheng_road/east_part_*.jpg): big old 国槐 forking low into long limbs (huai()), and
+    # the small round trees along the buildings, green and purple-red (strp, strpr)
+    'strp': dict(leaf='leaf_huai', height=(5.8, 6.6), trunk=(1.65, 1.85), crown=(1.9, 2.2), cards=560,
+                 card=(0.62, 0.9), limbs=(4, 5), r0=(0.075, 0.095), tint=(1.0, 1.0, 1.0), ao0=0.5),
+    'strpr': dict(leaf='leaf_purple', height=(5.2, 5.6), trunk=(1.65, 1.8), crown=(1.8, 2.0), cards=560,
+                  card=(0.6, 0.85), limbs=(4, 5), r0=(0.075, 0.09), tint=(1.0, 1.0, 1.0), ao0=0.5),
     'shrub': dict(leaf='leaf_small', height=(1.1, 1.6), crown=(0.6, 0.9), cards=170, card=(0.45, 0.6)),
 }
 
@@ -244,6 +250,89 @@ def broadleaf(name, species, seed, coll, white=False):
                out * 0.85 + Vector((0, 0, 0.25)))
     mats = [_mat_bark(), _mat_leaf(S['leaf'])] + ([_mat_whitewash()] if white else [])
     return t.finish(name, mats, coll)
+
+
+def huai(name, seed, coll, open_side=0.45):
+    """A big old street 国槐 (refs/wucheng_road/east_part_summer.jpg, road_east.jpg): a short thick lime-washed trunk that
+    forks below head height into three to five long dark limbs; they lean out, then rise in slow curves to 10-12 m and keep
+    their bare lower halves; the light, airy foliage hangs round the many thin branches above. The crown leans to +y
+    (open_side), which the placing turns towards the road: the limbs arch over it."""
+    r = random.Random(seed)
+    t = Tree(name)
+    th = r.uniform(1.75, 2.25)
+    r0 = r.uniform(0.215, 0.25)
+    lean = Vector((r.uniform(-0.1, 0.1), r.uniform(0.0, 0.18), 0))
+    mid = Vector((0, 0, 1.2)) + lean * 0.45
+    t.limb((0, 0, -0.2), (0, 0, 0.22), r0 * 1.42, r0 * 1.16, seg=12, mat=2)          # root flare
+    t.limb((0, 0, 0.22), mid, r0 * 1.16, r0 * 1.03, seg=12, mat=2)
+    top = Vector((0, 0, th)) + lean
+    t.limb(mid, top, r0 * 1.03, r0 * 1.12, seg=12)
+    res = bmesh.ops.create_uvsphere(t.bm, u_segments=12, v_segments=6, radius=1.0,       # the crotch: a knob closes the trunk
+                                    matrix=Matrix.Translation(top) @ Matrix.Diagonal((r0 * 1.12, r0 * 1.12, r0 * 0.8, 1)))
+    for f in {f for v in res['verts'] for f in v.link_faces}:
+        f.material_index = 0
+        f.smooth = True
+        for lp in f.loops:
+            lp[t.col] = (0.8, 0.8, 0.8, 1)
+    tips = []                                       # (point, weight)
+
+    def branch(p, d, L, rad, depth, up):
+        """A curved branch in short pieces; side shoots leave its outer part."""
+        n = max(3, int(L / (0.95 if depth == 0 else 0.7)))
+        step = L / n
+        side = r.uniform(0, 2 * math.pi)
+        for i in range(n):
+            s = (i + 1) / n
+            d = (d + Vector((0, 0, up * (1.2 - s))) + _rng_unit(r) * (0.10 if depth == 0 else 0.2)).normalized()
+            q = p + d * step
+            r1 = rad * (1 - 0.72 * s) + 0.006
+            ra = rad * (1 - 0.72 * i / n) + 0.006
+            # (the pieces run a little into each other: no gaps on the outside of the bends)
+            t.limb(p - d * ra * 0.30, q + d * r1 * 0.30, ra, r1, seg=9 if depth == 0 else (5 if depth == 1 else 4))
+            p = q
+            if depth == 0 and p.z > 4.2 or depth == 1 and s > 0.3:
+                for _ in range(r.randint(1, 2) if depth == 0 else 1):
+                    side += r.uniform(1.7, 2.9)
+                    e = d.orthogonal().normalized()
+                    e = (e * math.cos(side) + d.cross(e) * math.sin(side)).normalized()
+                    nd = (d * r.uniform(0.7, 1.2) + e * r.uniform(0.7, 1.1)).normalized()
+                    if nd.z < -0.15:
+                        nd.z *= -0.4
+                        nd.normalize()
+                    if depth < 2:
+                        branch(p, nd, L * (r.uniform(0.28, 0.40) if depth == 0 else r.uniform(0.4, 0.55)) * (1.15 - 0.4 * s),
+                               r1 * 0.55, depth + 1, 0.06 if depth == 0 else -0.05)
+            if depth >= 1:
+                tips.append((p.copy(), 0.55 + 0.45 * s))
+        tips.append((p.copy(), 1.0))
+
+    n = r.randint(4, 5)
+    az0 = math.pi / 2 + r.uniform(-0.5, 0.5)        # the first limb goes to the open side
+    for i in range(n):
+        az = az0 + 2 * math.pi * i / n + r.uniform(-0.3, 0.3)
+        out = max(0.0, math.sin(az))
+        el = math.radians(r.uniform(56, 66) - 14 * out * open_side * 2)
+        d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
+        branch(top - Vector((0, 0, 0.12)), d, r.uniform(8.0, 9.6), r0 * r.uniform(0.62, 0.78), 0, 0.055)
+    # foliage: cards round the thin branches, thicker towards their ends; a few sprouts low on the limbs
+    zs = [p.z for p, _ in tips]
+    C = Vector((sum(p.x for p, _ in tips) / len(tips), sum(p.y for p, _ in tips) / len(tips), sum(zs) / len(zs)))
+    R = max((p - C).length for p, _ in tips)
+    zmin, zmax = min(zs), max(zs)
+    cards = 1550
+    while cards > 0:
+        p, w = r.choice(tips)
+        if r.random() > w:
+            continue
+        cards -= 1
+        p = p + _rng_unit(r) * 0.62 - Vector((0, 0, 0.12))
+        rel = p - C
+        e = min(1.0, rel.length / R)
+        out = (rel.normalized() + Vector((0, 0, 0.25))).normalized()
+        ao = (0.56 + 0.44 * e ** 1.3) * (0.8 + 0.2 * (p.z - zmin) / (zmax - zmin))
+        t.card(p, out * 0.6 + _rng_unit(r) * 0.8, Vector((0, 0, 1)) + _rng_unit(r) * 0.9, r.uniform(0.58, 0.92),
+               r.randrange(4), min(1.0, ao), out * 0.8 + Vector((0, 0, 0.35)))
+    return t.finish(name, [_mat_bark(), _mat_leaf('leaf_huai'), _mat_whitewash()], coll)
 
 
 def cherry(name, seed, coll, young=False):
@@ -470,7 +559,7 @@ def _pip(x, y, ring):
     return ins
 
 
-def hedge(name, ring, H, seed, coll, leaf='leaf_box', zfun=None, density=110.0):
+def hedge(name, ring, H, seed, coll, leaf='leaf_box', zfun=None, density=110.0, shoots=0.025):
     """A clipped hedge over one polygon (outer ring, campus coords): an opaque dark core (the polygon
     extruded to just under the clipped faces) dressed with small-leaf cards on the top and every side,
     the top edges rounded off, a few unclipped shoots sticking up. Built in local coords around the
@@ -547,7 +636,7 @@ def hedge(name, ring, H, seed, coll, leaf='leaf_box', zfun=None, density=110.0):
             w = 1 - e / 0.14
             nrm = (up * (1 - 0.7 * w) + best[3] * w).normalized()
             z -= 0.06 * w
-        if r.random() < 0.025:                      # an unclipped shoot
+        if r.random() < shoots:                      # an unclipped shoot
             z += r.uniform(0.05, 0.16)
         t.card(L(x, y, z), nrm + _rng_unit(r) * 0.6, _rng_unit(r), r.uniform(0.17, 0.27), r.randrange(4),
                r.uniform(0.85, 1.0), nrm)
@@ -653,6 +742,8 @@ VARIANTS = {   # variant name: (builder, species, seed)
     'bamboo_0': ('bamboo', 51), 'bamboo_1': ('bamboo', 52),
     'broadw_0': ('broadw', 14), 'broadw_1': ('broadw', 15),     # street trees with lime-washed trunks
     'cherry_0': ('cherry', 61), 'cherry_1': ('cherryy', 62),    # 樱花: big, young (owner photos)
+    'huai_0': ('huai', 71), 'huai_1': ('huai', 72), 'huai_2': ('huai', 73),     # 五城路 (owner photos)
+    'strp_0': ('strp', 81), 'strp_1': ('strp', 82), 'strpr_0': ('strpr', 83),
 }
 
 
@@ -669,6 +760,10 @@ def make_variants():
             bamboo(f'tree_{vname}', seed, coll)
         elif sp == 'broadw':
             broadleaf(f'tree_{vname}', 'broad', seed, coll, white=True)
+        elif sp == 'huai':
+            huai(f'tree_{vname}', seed, coll)
+        elif sp in ('strp', 'strpr'):
+            broadleaf(f'tree_{vname}', sp, seed, coll, white=True)
         elif sp in ('cherry', 'cherryy'):
             cherry(f'tree_{vname}', seed, coll, young=(sp == 'cherryy'))
         else:

@@ -9,12 +9,13 @@ rooms at both ends (seen from the track). A brown retractable gate with two cont
 Inside, facing the gate: a long sandy boulder with the gold name 西北师范大学附属中学 on a paved plaza.
 
 体育馆 (from the track): dark red walls with rows of windows, tall white round columns on the field
-side under a thin flat roof that overhangs a lot (white fascia panels, a steel space frame under it), a
-red stair tower pierced by small square holes at the south-east corner, a long stair up along the
-facade (right of the colonnade) to the 2nd floor, and (owner) a bridge from the 2nd floor across
+side under a curved roof that overhangs a lot (white fascia panels, a steel space frame under it),
+leaning brick volumes pierced by small square holes at the east corners, red stairs up along the north
+face to the 2nd floor, and (owner) a bridge from the 2nd floor across
 玄风桥路 to the sports ground that you can walk over. Owner (2026-12-16): at the 2nd floor an open terrace
 runs right round the gym (walk a full loop); the stair comes up beside it (terrace()). B站 video
-附中·浮光掠影 (2017), 2:01-2:04 (owner: use it): the north face (north_face) and its red stair (north_stair).
+附中·浮光掠影 (2017), 2:01-2:04 (owner: use it): the north face and its red stairs (gym_stair). The building itself: gym.py
+(outside), gym_in.py (inside), gym_plan.py (the plan both use); here its terrace, stairs and bridge.
 
 GUESSES: every size (the photos give proportions only), the guard rooms, what the gate's back looks
 like up close, the bridge's position/width (photo from 玄风桥路, 2026-12-11: arch, balustrade, no roof), the 2nd-floor level (+5.3 m over the
@@ -25,6 +26,8 @@ after terrain.apply() with absolute heights.
 import math
 import bpy
 from mathutils import Vector
+import gym
+import gym_plan
 import plaza
 import sports
 from cbuild import MB, mat, text_obj
@@ -214,11 +217,11 @@ def name_stone(C, M):
 
 
 # ---------------------------------------------------------------- 体育馆 + bridge (after terrain.apply)
-def _north_frame(pts, ctr, f0, z0):
-    """Frame on the gym's north face: s from the NE corner towards the NW corner, t out (north)."""
+def _north_frame(pts, ctr, f0, z0, north=True):
+    """Frame on the gym's north (or south) face: s from the field-side corner f0 to the west, t out."""
     n = len(pts)
-    i = next(k for k in range(n) if (pts[k] - f0).length < 0.5)
-    a, c = pts[i], pts[(i + 1) % n]
+    i = min(range(n), key=lambda k: (pts[k] - f0).length)
+    a, c = pts[i], pts[(i + (1 if north else -1)) % n]
     u = (c - a).normalized()
     o = Vector((u.y, -u.x, 0))
     if o.dot((a + c) / 2 - ctr) < 0:
@@ -226,42 +229,10 @@ def _north_frame(pts, ctr, f0, z0):
     return Frame(a, u, o, z0), (c - a).length
 
 
-def north_face(mb, pts, ctr, f0, zb):
-    """North face (B站 video 2017, 2:01-2:04): from the NE corner (its pierced brick wedge is the one built on
-    the east face) tall window strips with brick piers between (also the owner's photo from 玄风桥路), over
-    the stair; a full-height panel of the pierced red brick (as the stair tower); a white-clad west part with
-    small windows and pilasters. GUESSES: every size and position; the video shows proportions only."""
-    N, Ln = _north_frame(pts, ctr, f0, zb)
-    N.box(mb, 30.4, -0.02, -0.3, 38.6, 0.3, 11.85, 7)                 # pierced brick panel, ground to roof
-    N.box(mb, 32.0, 0.3, 0.0, 34.6, 0.33, 2.8, 3)                    # a door in the west panel (dark glass)
-    for s_ in (32.0, 34.6):
-        N.box(mb, s_ - 0.06, 0.3, 0.0, s_ + 0.06, 0.36, 2.86, 4)
-    N.box(mb, 31.94, 0.3, 2.8, 34.66, 0.36, 2.92, 4)
-
-    def strip(c, w, z0, z1, t, rows):
-        N.box(mb, c - w / 2, t, z0, c + w / 2, t + 0.02, z1, 3)
-        for s_ in (c - w / 2, c, c + w / 2):
-            N.box(mb, s_ - 0.04, t, z0, s_ + 0.04, t + 0.06, z1, 4)
-        for zz in [z0, z1] + [z0 + (z1 - z0) * r / rows for r in range(1, rows)]:
-            N.box(mb, c - w / 2, t, zz - 0.04, c + w / 2, t + 0.06, zz + 0.04, 4)
-    k, a0, a1 = 8, 1.2, 29.6                                           # tall window strips, both floors
-    for j in range(k):
-        c = a0 + (a1 - a0) * (j + 0.5) / k
-        strip(c, 1.8, 1.2, 3.8, 0.03, 2)
-        strip(c, 1.8, 6.0, 11.3, 0.03, 4)
-    N.box(mb, 39.4, -0.02, 0.6, Ln, 0.06, 11.85, 6)                  # white cladding, west part
-    for c in (41.5, 45.0, 48.5, 52.0, 55.5, 59.0):
-        strip(c, 1.5, 1.6, 3.2, 0.06, 1)
-        strip(c, 1.5, 7.2, 8.8, 0.06, 1)
-    for c in (39.82, 46.6, 53.6, Ln - 0.25):
-        N.box(mb, c - 0.22, 0.06, 0.6, c + 0.22, 0.26, 11.85, 6)
-    return Ln
-
-
-def _prism(F, mb, s0, s1, t0, t1, zb0, zt0, zt1, m):
-    """Box from s0 to s1, t0 to t1, flat bottom zb0, top sloping from zt0 (at s0) to zt1 (at s1)."""
-    P = [F(s0, t0, zb0), F(s1, t0, zb0), F(s1, t1, zb0), F(s0, t1, zb0),
-         F(s0, t0, zt0), F(s1, t0, zt1), F(s1, t1, zt1), F(s0, t1, zt0)]
+def _sheared(F, mb, s0, s1, t0, t1, a0, b0, a1, b1, m):
+    """Solid from s0 to s1, t0 to t1: z from a0 to b0 at s0, from a1 to b1 at s1 (sloping foot and top)."""
+    P = [F(s0, t0, a0), F(s1, t0, a1), F(s1, t1, a1), F(s0, t1, a0),
+         F(s0, t0, b0), F(s1, t0, b1), F(s1, t1, b1), F(s0, t1, b0)]
     cen = sum(P, Vector()) / 8
     bm = mb.bm
     pv = [bm.verts.new(p) for p in P]
@@ -273,224 +244,79 @@ def _prism(F, mb, s0, s1, t0, t1, zb0, zt0, zt1, m):
             f.normal_flip()
 
 
-def north_stair(C, M, b, zb):
-    """Red stair against the north face up to the 2nd-floor terrace (B站 video 2017, 2:01): solid red, a
-    solid parapet on each side with a white coping, rising to the west to a landing on the terrace edge.
-    GUESSES: its position along the face, the width, the step count."""
+def gym_stair(C, M, b, sT, sE, north, name):
+    """Red stair along the gym's north (south) face up to the 2nd floor, rising to the west (B_2m01.jpg, gym_corner_web.jpg): two flights
+    with a landing between them, solid red parapets under a white coping, a landing from sT to sE at the top. The parapets reach down to
+    the ground outside; the steps lie between them (nothing in one plane with their outer faces: that flickered).
+    GUESSES: the width, the step count."""
     import terrain
-    br = D['gym_bridge']
-    z = br['z']
+    z = D['gym_bridge']['z']
     pts = [Vector((x, y, 0)) for x, y in b['polygon']]
     ctr = sum(pts, Vector()) / len(pts)
-    N, _ = _north_frame(pts, ctr, Vector((*br['face'][0], 0)), 0.0)
-    t0, t1 = NSTAIR_T
-    sT = NSTAIR_S
-    g = terrain.height(*N(sT - 5.0, (t0 + t1) / 2, 0)[:2])
-    nst = round((z - g) / 0.175)
-    rr, run = (z - g) / nst, 0.3
-    sB = sT - nst * run
-    mb = MB('gym_stair_n', [M['arch'], M['tedge'], M['col']], C)
-    N.box(mb, sT, T_W - 0.02, g - 0.3, sT + NSTAIR_L, t1, z - 0.03, 1)              # landing
-    N.box(mb, sT, T_W - 0.02, z - 0.03, sT + NSTAIR_L, t1, z, 0)
-    for k in range(nst):
-        s0, s1 = sT - (k + 1) * run, sT - k * run
-        top = z - (k + 1) * rr
-        N.box(mb, s0, t0, g - 0.3, s1, t1, top - 0.03, 1)
-        N.box(mb, s0, t0 + 0.2, top - 0.03, s1, t1 - 0.2, top, 0)
-    ph = 1.0                                                                        # parapets: walls
-    for pa, pb in ((t0, t0 + 0.2), (t1 - 0.2, t1)):
-        _prism(N, mb, sB, sT, pa, pb, g - 0.3, g + rr + ph, z + ph, 1)
-        _prism(N, mb, sB - 0.03, sT, pa - 0.03, pb + 0.03, g + rr + ph, g + rr + ph + 0.06, z + ph + 0.06, 2)
-    N.box(mb, sT, t1 - 0.2, z, sT + NSTAIR_L, t1, z + ph, 1)                         # landing: outer side
-    N.box(mb, sT - 0.03, t1 - 0.23, z + ph, sT + NSTAIR_L, t1 + 0.03, z + ph + 0.06, 2)
-    N.box(mb, sT + NSTAIR_L - 0.2, T_W, z, sT + NSTAIR_L, t1, z + ph, 1)              # landing: west end
-    N.box(mb, sT + NSTAIR_L - 0.23, T_W - 0.03, z + ph, sT + NSTAIR_L + 0.03, t1, z + ph + 0.06, 2)
-    mb.finish(recalc=False)                         # (Frame boxes and prisms are wound outward)
-
-
-def gym(C, M, b, zb):
-    pts = [Vector((x, y, 0)) for x, y in b['polygon']]
-    br = D['gym_bridge']
-    f0, f1 = Vector((*br['face'][0], 0)), Vector((*br['face'][1], 0))
-    v = (f1 - f0).normalized()
-    out = Vector((br['u'][0], br['u'][1], 0))
-    F = Frame(f0, v, out, zb)                          # s along the east face (N -> S), t out to the field
-    Lf = (f1 - f0).length
-    H, ZR = 13.0, 12.2                                 # roof top, underside of the overhang
-    mb = MB('gym', [M['gymwall'], M['plinth'], M['roof'], M['glass'], M['winframe'], M['fascia'], M['col'],
-                    M['tower']], C)
-    n = len(pts)
-    ctr = sum(pts, Vector()) / n
-    bm = mb.bm
-
-    def wall(a, c, z0, z1, m):
-        q = [Vector((a.x, a.y, zb + z0)), Vector((c.x, c.y, zb + z0)), Vector((c.x, c.y, zb + z1)),
-             Vector((a.x, a.y, zb + z1))]
-        f = bm.faces.new([bm.verts.new(p) for p in q])
-        f.material_index = m
-        mid = (a + c) / 2
-        f.normal_update()                       # (faces.new leaves the normal at zero)
-        if f.normal.dot(mid - ctr) < 0:
+    N, _ = _north_frame(pts, ctr, Vector((*D['gym_bridge']['face'][0 if north else 1], 0)), 0.0, north)
+    t0, t1 = GSTAIR_T
+    w, ph, run, nst, mid = 0.2, 1.0, 0.3, 15, 1.4
+    g = terrain.height(*N(sT - 10.0, (t0 + t1) / 2, 0)[:2])
+    rr = (z - g) / (2 * nst)
+    zm = z - nst * rr
+    mb = MB(name, [M['arch'], M['tedge'], M['col']], C)
+    i0, i1 = t0 + w, t1 - w                                                         # between the parapets
+    foot = g - 0.3
+    for zt, s in ((z, sT), (zm, sT - nst * run - mid)):                             # flights
+        for k in range(nst):
+            top = zt - (k + 1) * rr
+            if top - g > 0.02:
+                N.box(mb, s - (k + 1) * run, i0, max(foot, top - 1.2), s - k * run, i1, top, 0)
+    sm = sT - nst * run
+    N.box(mb, sm - mid, i0, zm - 0.35, sm, i1, zm, 0)                               # the landing halfway
+    N.box(mb, sT, GT0, z - 0.35, sE - w, i1, z, 0)                                 # top landing, from the terrace's edge
+    sB = sm - mid - nst * run
+    cap = lambda s0, s1, z0, z1, ta, tb: _sheared(N, mb, s0, s1, ta - 0.03, tb + 0.03, z0, z0 + 0.06, z1, z1 + 0.06, 2)     # noqa: E731
+    h = lambda q: q + ph                                                            # noqa: E731
+    for ta, tb, outer in ((t0, i0, False), (i1, t1, True)):
+        _sheared(N, mb, sB, sm - mid, ta, tb, foot, h(g + rr), foot, h(zm), 1)
+        cap(sB - 0.03, sm - mid, h(g + rr), h(zm), ta, tb)
+        _sheared(N, mb, sm - mid, sm, ta, tb, foot, h(zm), foot, h(zm), 1)
+        cap(sm - mid, sm, h(zm), h(zm), ta, tb)
+        _sheared(N, mb, sm, sT, ta, tb, zm - 0.75, h(zm), z - 0.75, h(z), 1)        # the upper flight hangs free, a thick slab
+        cap(sm, sT, h(zm), h(z), ta, tb)
+    _sheared(N, mb, sT, sE, i1, t1, z - 0.75, h(z), z - 0.75, h(z), 1)              # round the top landing
+    cap(sT, sE + 0.03, h(z), h(z), i1, t1)
+    N.box(mb, sE - w, GT0, z - 0.75, sE, i1, h(z), 1)
+    N.box(mb, sE - w - 0.03, GT0, h(z), sE + 0.03, i1 - 0.03, h(z) + 0.06, 2)
+    for a, b_, za, zb in ((sm, sT, zm - 0.75, z - 0.75), (sT, sE - w, z - 0.75, z - 0.75)):   # closed underneath
+        f = mb.bm.faces.new([mb.bm.verts.new(p) for p in (N(a, i0, za), N(b_, i0, zb), N(b_, i1, zb), N(a, i1, za))])
+        f.material_index = 1
+        f.normal_update()
+        if f.normal.z > 0:
             f.normal_flip()
-
-    for i in range(n):
-        a, c = pts[i], pts[(i + 1) % n]
-        wall(a, c, -0.3, 0.6, 1)
-        wall(a, c, 0.6, H, 0)
-        L = (c - a).length
-        if L < 6:
-            continue
-        u = (c - a) / L
-        o = Vector((u.y, -u.x, 0))
-        if o.dot(a - ctr) < 0:
-            o = -o
-        if (a - f0).length < 0.5 and (c - f0).length > 30:   # the north face: its own pattern (north_face)
-            continue
-        k = int((L - 3) // 4.2)
-        for j in range(k):                             # two rows of windows: 1F, 2F (owner: the gym has 2 floors)
-            s = (L - k * 4.2) / 2 + j * 4.2 + 0.4
-            for z0, z1 in ((1.3, 3.7), (6.4, 10.9)):   # owner: two storeys (a tall hall upstairs)
-                p0, p1 = a + u * s + o * 0.03, a + u * (s + 3.4) + o * 0.03
-                q = [Vector((p0.x, p0.y, zb + z0)), Vector((p1.x, p1.y, zb + z0)), Vector((p1.x, p1.y, zb + z1)),
-                     Vector((p0.x, p0.y, zb + z1))]
-                f = bm.faces.new([bm.verts.new(p) for p in q])
-                f.material_index = 3
-                f.normal_update()                       # (faces.new leaves the normal at zero)
-                if f.normal.dot(o) < 0:
-                    f.normal_flip()
-                for m_ in range(4):                    # mullions
-                    pm = a + u * (s + m_ * 3.4 / 3) + o * 0.06
-                    mb.box(pm.x - 0.04, pm.y - 0.04, zb + z0, pm.x + 0.04, pm.y + 0.04, zb + z1, 4)
-                mb.bar(a + u * s + o * 0.06 + Vector((0, 0, zb + (z0 + z1) / 2)),
-                       a + u * (s + 3.4) + o * 0.06 + Vector((0, 0, zb + (z0 + z1) / 2)), 0.06, 0.06, 4)
-    # roof (owner photo from 玄风桥路, 2026-12-11): flat top behind a white fascia band; under the overhang a
-    # white soffit rises from the walls out to the fascia, with the steel space frame under it (deep on the
-    # field side, 1 m elsewhere). GUESS: the slope and the depths (the photo shows proportions only)
-    SLOPE = 0.25                                       # soffit rise per metre out from the wall (stays above
-                                                       # the 2nd-floor windows; the roof keeps its height)
-    roof, zin = [], []
-    for p in pts:
-        rel = p - ctr
-        q = p + rel.normalized() * 1.0
-        if (p - f0).dot(out) > -1.0:                   # the two east corners
-            q = q + out * 4.0
-        roof.append(q)
-        zin.append(ZR - (q - p).length * SLOPE)
-    rb = [bm.verts.new(Vector((q.x, q.y, zb + H + 0.4))) for q in roof]
-    f = bm.faces.new(rb)
-    f.material_index = 2
-    f.normal_update()                       # (faces.new leaves the normal at zero)
-    if f.normal.z < 0:
+    f = mb.bm.faces.new([mb.bm.verts.new(p) for p in (N(sT, GT0, z - 0.75), N(sE - w, GT0, z - 0.75), N(sE - w, i0, z - 0.75), N(sT, i0, z - 0.75))])
+    f.material_index = 1
+    f.normal_update()
+    if f.normal.z > 0:
         f.normal_flip()
-    for i in range(n):                                 # sloped soffit, facing down/out
-        j = (i + 1) % n
-        for tri in ((roof[i], roof[j], pts[j]), (roof[i], pts[j], pts[i])):
-            zz = [ZR if v in (roof[i], roof[j]) else (zin[j] if v is pts[j] else zin[i]) for v in tri]
-            f = bm.faces.new([bm.verts.new(Vector((v.x, v.y, zb + z_))) for v, z_ in zip(tri, zz)])
-            f.material_index = 5
-            f.normal_update()
-            if f.normal.z > 0:
-                f.normal_flip()
-    for i in range(n):                                 # white fascia band, vertical seams
-        a, c = roof[i], roof[(i + 1) % n]
-        q = [Vector((a.x, a.y, zb + ZR)), Vector((c.x, c.y, zb + ZR)), Vector((c.x, c.y, zb + H + 0.4)),
-             Vector((a.x, a.y, zb + H + 0.4))]
-        f = bm.faces.new([bm.verts.new(p) for p in q])
-        f.material_index = 5
-        f.normal_update()                       # (faces.new leaves the normal at zero)
-        if f.normal.dot((a + c) / 2 - ctr) < 0:
-            f.normal_flip()
-        L = (c - a).length
-        u = (c - a) / L
-        o = Vector((u.y, -u.x, 0))
-        if o.dot(a - ctr) < 0:
-            o = -o
-        for k in range(1, int(L / 1.2)):
-            p = a + u * (k * L / int(L / 1.2)) + o * 0.02
-            mb.box(p.x - 0.03, p.y - 0.03, zb + ZR, p.x + 0.03, p.y + 0.03, zb + H + 0.4, 5)
-    # east overhang as a plane in the facade frame: soffit height at t metres out
-    east = [i for i, p in enumerate(pts) if (p - f0).dot(out) > -1.0]
-    De = sum((roof[i] - pts[i]).dot(out) for i in east) / len(east)
-    zW = sum(zin[i] for i in east) / len(east)
-
-    def soffit(t):
-        return zW + (ZR - zW) * min(max(t, 0.0), De) / De
-    # colonnade on the field side (white round columns up to the soffit)
-    for s_ in (6.0, 12.5, 19.0, 25.5, 32.0):
-        p = F(s_, 3.6, 0.0)
-        mb.cyl(p - Vector((0, 0, 0.3)), p + Vector((0, 0, soffit(3.6) + 0.05)), 0.42, 6, seg=16)
-    # red stair tower, south-east corner, slanted top, pierced pattern
-    F.box(mb, Lf - 6.2, -0.1, -0.3, Lf - 0.2, 3.0, 9.6, 7)
-    top = [F(Lf - 6.2, -0.1, 12.0), F(Lf - 0.2, -0.1, 12.0), F(Lf - 0.2, 3.0, 9.6), F(Lf - 6.2, 3.0, 9.6)]
-    tc = F(Lf - 3.2, 1.4, 10.0)
-    for poly in ([F(Lf - 6.2, -0.1, 9.6), F(Lf - 6.2, 3.0, 9.6), F(Lf - 6.2, -0.1, 12.0)],
-                 [F(Lf - 0.2, -0.1, 9.6), F(Lf - 0.2, 3.0, 9.6), F(Lf - 0.2, -0.1, 12.0)],
-                 top, [F(Lf - 6.2, -0.1, 9.6), F(Lf - 0.2, -0.1, 9.6), F(Lf - 0.2, -0.1, 12.0), F(Lf - 6.2, -0.1, 12.0)]):
-        f = bm.faces.new([bm.verts.new(p) for p in poly])
-        f.material_index = 7
-        f.normal_update()
-        if f.normal.dot(f.calc_center_median() - tc) < 0:
-            f.normal_flip()
-    # the same brick wedge at the north end (owner photo), upper floors only: it hangs above the bridge
-    # landing and runs up into the soffit. GUESS: its size and how low it comes
-    zw0, zo, zi, sw = 7.9, 10.6, 13.0, 7.0             # bottom (= top of the 2nd-floor door), top out / in, width
-    F.box(mb, 0.0, -0.1, zw0, sw, 2.6, zo, 7)
-    top = [F(0.0, -0.1, zi), F(sw, -0.1, zi), F(sw, 2.6, zo), F(0.0, 2.6, zo)]
-    tc = F(sw / 2, 1.2, 11.0)
-    for poly in ([F(0.0, -0.1, zo), F(0.0, 2.6, zo), F(0.0, -0.1, zi)],
-                 [F(sw, -0.1, zo), F(sw, 2.6, zo), F(sw, -0.1, zi)], top):
-        f = bm.faces.new([bm.verts.new(p) for p in poly])
-        f.material_index = 7
-        f.normal_update()
-        if f.normal.dot(f.calc_center_median() - tc) < 0:
-            f.normal_flip()
-    north_face(mb, pts, ctr, f0, zb)
-    plaza.detail_uv(mb)
+    N.box(mb, sT, t0, z - 0.75, sT + 0.001, i0, z - 0.35, 1)
+    p = N((sT + sE) / 2, (t0 + t1) / 2, 0)                                         # a pier under the landing
+    mb.cyl(Vector((p.x, p.y, foot)), Vector((p.x, p.y, z - 0.75)), 0.22, 2, seg=16)
     mb.finish(recalc=False)
-    # space frame under the east overhang, following the sloped soffit
-    sf = MB('gym_space_frame', [M['frame']], C)
-    g = 2.0
-    ns = int(Lf / g)
-    nt = max(1, int(De / g))
-    gt = De / nt
-
-    def zt(t, d=0.05):
-        return soffit(t) - d
-    for i in range(ns + 1):
-        for j in range(nt + 1):
-            a = F(i * g, j * gt, zt(j * gt))
-            if i < ns:
-                sf.bar(a, F((i + 1) * g, j * gt, zt(j * gt)), 0.06, 0.06)
-            if j < nt:
-                sf.bar(a, F(i * g, (j + 1) * gt, zt((j + 1) * gt)), 0.06, 0.06)
-    for i in range(ns):
-        for j in range(nt):
-            c = F((i + 0.5) * g, (j + 0.5) * gt, zt((j + 0.5) * gt, 1.1))
-            for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1)):
-                sf.bar(c, F((i + di) * g, (j + dj) * gt, zt((j + dj) * gt)), 0.05, 0.05)
-            if i < ns - 1:
-                sf.bar(c, F((i + 1.5) * g, (j + 0.5) * gt, zt((j + 0.5) * gt, 1.1)), 0.05, 0.05)
-            if j < nt - 1:
-                sf.bar(c, F((i + 0.5) * g, (j + 1.5) * gt, zt((j + 1.5) * gt, 1.1)), 0.05, 0.05)
-            sf.sphere(c, 0.08, 0, seg=6)
-    sf.finish(recalc=False)
-    return F
 
 
 # 2nd-floor terrace (owner 2026-12-16): from the stair you come out on an open platform that runs right round
 # the gym at the 2nd floor, so you can walk a full loop. On the field (east) side it is wide enough to take
-# the colonnade (the columns stand in it, near its edge) and to pass outside the red stair tower; elsewhere
-# it is 3 m, on slim white posts. Edge: a terracotta band, a light steel railing (web photo, reference only).
+# the colonnade (the columns stand in it, near its edge), in the west likewise; along the north and south
+# faces it passes behind the brick screen (gym.skin), then lies open between columns. Edge: a terracotta
+# band, a light steel railing (web photo).
 # GUESSES: the widths, the post spacing, the railing pattern, the band colour.
-T_W, T_WE = 3.0, 4.3                                   # terrace width; on the east (field) face
+T_W, T_WE = 3.6, 4.3                                   # terrace width north and south; on the two ends
 T_SLAB = 0.35
 # the road stair: its top landing (s) and its strip (t), just outside the east terrace, between the cedars;
 # the landing is as long as the stair is wide: that is the opening in the terrace railing (owner: the first
 # one was far too small)
 STAIR_S, STAIR_T, STAIR_L = 10.2, (4.35, 6.2), 1.7
-# north face (B站 video 2017, 2:01: a red stair against the north wall from the ground up to the 2nd floor,
-# solid red parapets with a white coping, rising to the west). s from the NE corner along the north face.
-NSTAIR_S, NSTAIR_L, NSTAIR_T = 18.2, 1.8, (3.05, 4.75)      # top landing start, its length; strip (t)
+# the red stairs along the north face (s from the field-side corner to the west): one lands in the screen's recess, one on the open
+# part of the terrace; the south face has the same (GUESS; its western one is seen through the window under the big screen)
+GSTAIRS = ((gym.LAND1[0], gym.LAND1[1] - 0.01), (53.2, 55.7))      # top landing: from, to
+GSTAIR_T, GT0 = (gym.Q1 + 0.09, gym.Q1 + 1.88), T_W - 0.01         # its strip before the wall; where the landings begin
 
 
 def _terrace_ring(pts, ctr, widths):
@@ -524,7 +350,8 @@ def terrace(C, M, b, zb, F):
     f0, v = Vector((*br['face'][0], 0)), Vector((*br['v'], 0))
     east = [i for i in range(n)
             if abs((pts[i] - f0).dot(Vector((*br['u'], 0)))) < 0.5 and abs((pts[(i + 1) % n] - f0).dot(Vector((*br['u'], 0)))) < 0.5]
-    widths = [T_WE if i in east else T_W for i in range(n)]
+    long_ = [(pts[(i + 1) % n] - pts[i]).length > 50 for i in range(n)]              # the north and south edges
+    widths = [T_W if long_[i] else T_WE for i in range(n)]
     outer, outs = _terrace_ring(pts, ctr, widths)
     rail_ring, _ = _terrace_ring(pts, ctr, [w - 0.08 for w in widths])
     mb = MB('gym_terrace', [M['arch'], M['tedge'], M['col'], M['steel']], C)
@@ -550,10 +377,13 @@ def terrace(C, M, b, zb, F):
     # (and on the north face where the north stair lands). Per edge: a reference point and direction for s
     hw = br['w'] / 2
     s_br = (Vector((*br['s0'], 0)) - f0).dot(v)
-    north = next(i for i in range(n) if (pts[i] - f0).length < 0.5)            # the edge from the NE corner
-    un = (pts[(north + 1) % n] - pts[north]).normalized()
-    gapd = {i: (f0, v, [(s_br - hw + 0.05, s_br + hw - 0.05), (STAIR_S + 0.05, STAIR_S + STAIR_L - 0.05)]) for i in east}
-    gapd[north] = (pts[north], un, [(NSTAIR_S + 0.05, NSTAIR_S + NSTAIR_L - 0.05)])
+    end = abs((Vector((*br['face'][1], 0)) - f0).dot(v))
+    # (no railing within the leaning volumes at the corners and behind the brick screen)
+    gapd = {i: (f0, v, [(-9, -0.3), (end + 0.3, end + 9), (s_br - hw + 0.05, s_br + hw - 0.05), (STAIR_S + 0.05, STAIR_S + STAIR_L - 0.05)]) for i in east}
+    for i in range(n):
+        if long_[i]:
+            a, c = sorted((pts[i], pts[(i + 1) % n]), key=lambda p: min((p - f0).length, (p - Vector((*br['face'][1], 0))).length))
+            gapd[i] = (a, (c - a).normalized(), [(-9, gym.X1), (GSTAIRS[1][0] + 0.02, GSTAIRS[1][1] - 0.18)])
 
     def rail(p0, p1):
         L = (p1 - p0).length
@@ -583,17 +413,7 @@ def terrace(C, M, b, zb, F):
             runs.append((cur, hi))
         for r0, r1 in runs:
             rail(a + d * (r0 - sa), a + d * (r1 - sa))
-    # slim posts under the 3 m terrace (the east one rests on the colonnade)
-    for i in range(n):
-        if i in east:
-            continue
-        a, c = outer[i] - outs[i] * 0.4, outer[(i + 1) % n] - outs[i] * 0.4
-        L = (c - a).length
-        k = max(1, round(L / 6.5))
-        for m_ in range(k + 1):
-            p = a.lerp(c, m_ / k)
-            g = terrain.height(p.x, p.y)
-            mb.cyl(Vector((p.x, p.y, g - 0.3)), Vector((p.x, p.y, z - T_SLAB + 0.01)), 0.22, 2, seg=16)
+    # (it rests on the columns and the screen: gym.py)
     plaza.detail_uv(mb)
     mb.finish(recalc=False)                         # (normals set face by face above)
 
@@ -704,7 +524,12 @@ def build_low(M0, C, site, zb):
     """Gym + bridge, absolute heights (after terrain.apply)."""
     M = materials()
     b = next(b for b in site['buildings'] if b['id'] == 'gym')
-    F = gym(C, M, b, zb)
+    br = D['gym_bridge']
+    b = dict(b, polygon=gym_plan.rect(br))             # (exactly rectangular: gym.py's shell and the hall inside stand on it)
+    gym.build(C, M, br, zb)
+    F = Frame(br['face'][0], br['v'], br['u'], zb)     # s along the east face (N -> S), t out to the field
     terrace(C, M, b, zb, F)
-    north_stair(C, M, b, zb)
+    for north, k in ((True, 'n'), (False, 's')):
+        for i, (s0, s1) in enumerate(GSTAIRS):
+            gym_stair(C, M, b, s0, s1, north, f'gym_stair_{k}{i}')
     bridge(C, M, F, zb)

@@ -115,14 +115,16 @@ def _seg_hits_box(s, x0, y0, x1, y1):
     return min(d) <= 0 <= max(d)
 
 
-def _cut(bm, segs, cliffs):
+def _cut(bm, segs, cliffs, sides=False):
+    """sides: the upright faces too (kerbs: uncut, a kerb's side ran straight on where its top bends down a bank, and a black gap
+    stood open between them)"""
     for ax, ay, bx, by in segs:
         L = math.hypot(bx - ax, by - ay)
         nx, ny = (by - ay) / L, -(bx - ax) / L
         sx0, sx1, sy0, sy1 = min(ax, bx) - 0.05, max(ax, bx) + 0.05, min(ay, by) - 0.05, max(ay, by) + 0.05
         faces = []
         for f in bm.faces:
-            if abs(f.normal.z) < 0.5:
+            if abs(f.normal.z) < 0.5 and not sides:
                 continue
             xs = [v.co.x for v in f.verts]
             ys = [v.co.y for v in f.verts]
@@ -323,7 +325,7 @@ def apply(objects):
         bm = bmesh.new()
         bm.from_mesh(o.data)
         bm.normal_update()
-        _cut(bm, segs, cl)
+        _cut(bm, segs, cl, o.name.startswith('plaza_lawn'))
         area = sum(f.calc_area() for f in bm.faces) or 1.0
         flat = sum(f.calc_area() for f in bm.faces if abs(f.normal.z) >= 0.5) / area
         if flat > 0.6:                                 # ground only (never fences, nets, posts)
@@ -343,6 +345,58 @@ def apply(objects):
             o.data.update()
         cut += 1
     print(f'[terrain] {moved} objects moved, {cut} cut/displaced per vertex, {slivers} zero-width faces on wall lines removed')
+
+
+def open_under_roads():
+    """Beside a wall-less ramp side the ground is a curved bank; paving and asphalt are triangulated differently there, and the paving showed
+    through the asphalt (up to 13 cm). It is cut small in the bank and taken away wherever the road covers it."""
+    from mathutils.bvhtree import BVHTree
+    o, road = bpy.data.objects.get('campus_ground'), bpy.data.objects.get('plaza_roads')
+    if not (SOFT and o and road):
+        return
+    M = road.matrix_world
+    tree = BVHTree.FromPolygons([M @ v.co for v in road.data.vertices], [tuple(p.vertices) for p in road.data.polygons])
+    Mo, up = o.matrix_world, Vector((0, 0, 1))
+
+    def bank(p):
+        for ax, ay, ux, uy, L, nx, ny, _ in SOFT:
+            t, d = (p.x - ax) * ux + (p.y - ay) * uy, (p.x - ax) * nx + (p.y - ay) * ny
+            if -0.3 < t < L + 0.3 and -0.3 < d < SOFT_W + 0.3:
+                return True
+        return False
+
+    def covered(p):
+        h = tree.ray_cast(Vector((p.x, p.y, p.z + 0.6)), -up, 1.2)
+        return h[0] is not None
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    for ax, ay, ux, uy, L, nx, ny, _ in SOFT:                          # a fence of cuts round the bank, then a grid in it
+        n, a = Vector((nx, ny, 0)), Vector((ax, ay, 0))
+        u = Vector((ux, uy, 0))
+        cuts = [(a + n * d, n) for d in np.arange(0.0, SOFT_W + 0.26, 0.25)] + [(a + u * t, u) for t in np.arange(0.0, L + 0.01, 0.5)]
+        for co, no in cuts:
+            fs = [f for f in bm.faces if abs(f.normal.z) > 0.5 and _near_bank(f, Mo, (ax, ay, ux, uy, L, nx, ny))]
+            ge = list({e for f in fs for e in f.edges} | {v for f in fs for v in f.verts}) + fs
+            bmesh.ops.bisect_plane(bm, geom=ge, plane_co=Mo.inverted() @ co, plane_no=no, dist=1e-4)
+    gone = [f for f in bm.faces if abs(f.normal.z) > 0.5 and bank(Mo @ f.calc_center_median())
+            and covered(Mo @ f.calc_center_median()) and all(covered((Mo @ v.co).lerp(Mo @ f.calc_center_median(), 0.05)) for v in f.verts)]
+    bmesh.ops.delete(bm, geom=gone, context='FACES')
+    for v in bm.verts:                                                # pieces across the road's edge: their covered corners go below it
+        p = Mo @ v.co
+        if v.link_faces and bank(p):
+            h = tree.ray_cast(Vector((p.x, p.y, p.z + 0.6)), -up, 1.2)
+            if h[0] is not None and p.z > h[0].z - 0.015 and all(abs(f.normal.z) > 0.5 for f in v.link_faces):
+                v.co.z -= p.z - h[0].z + 0.015
+    bm.to_mesh(o.data)
+    bm.free()
+    print(f'[terrain] bank: {len(gone)} pieces of paving under the asphalt taken away')
+
+
+def _near_bank(f, M, s):
+    ax, ay, ux, uy, L, nx, ny = s
+    P = [M @ v.co for v in f.verts]
+    t, d = [(p.x - ax) * ux + (p.y - ay) * uy for p in P], [(p.x - ax) * nx + (p.y - ay) * ny for p in P]
+    return max(t) > 0 and min(t) < L and max(d) > 0 and min(d) < SOFT_W
 
 
 def walls(C, boundary, fence_lines):

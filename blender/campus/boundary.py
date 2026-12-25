@@ -60,7 +60,14 @@ def _nearest_on(p, polys):
     return best, bq
 
 
-def runs(boundary, buildings, roads=()):
+def _gate_end(gate):
+    """Where the fence meets the east end wall of the modelled 南门 (narrower than its outline on the site plan:
+    a 3 m opening was left there; owner 2026-12-24)."""
+    c, u, n = (Vector(gate[k]) for k in ('c', 'u', 'n'))
+    return c - u * (gate['w'] / 2 + 0.05) + n * 2.2
+
+
+def runs(boundary, buildings, roads=(), gate=None):
     """[(kind, a, b)]: the enclosure only where the campus is open. A boundary point is 'covered' when a
     building stands on the red line or within REACH metres inside it (the building is the edge there:
     owner, no railing in front of the buildings by the gate). An open stretch follows the red line and is
@@ -123,12 +130,14 @@ def runs(boundary, buildings, roads=()):
             if (pb - pa).length >= 1.0:
                 out.append((kind, pa, pb))
             for c, dd, q, e in ((ca, da, qa, pa), (cb, db, qb, pb)):
-                if c and 0.3 < dd < 14:
+                if gate and c and kind == 'fence' and (q - _gate_end(gate)).length < 5.0:
+                    out.append((kind, e, _gate_end(gate)))
+                elif c and 0.3 < dd < 14:
                     out.append((kind, e, q + (e - q).normalized() * 0.05))   # join the building's wall
     return out
 
 
-def build(C, boundary, buildings, roads=()):
+def build(C, boundary, buildings, roads=(), gate=None):
     stone = mat('bnd_stone', (0.36, 0.355, 0.34), rough=0.8, var=0.4, var_scale=4, dark=0.8, bump=0.05, bump_scale=30)
     iron = mat('fence_bnd_iron', (0.02, 0.022, 0.024), rough=0.45, metal=0.6)
     plaster = mat('bnd_plaster', (0.62, 0.60, 0.56), rough=0.85, var=0.35, var_scale=0.8, dark=0.85)
@@ -146,15 +155,21 @@ def build(C, boundary, buildings, roads=()):
             f.material_index = m
         return V
 
-    for kind, a, b in runs(boundary, buildings, roads):
+    piers = []
+    for kind, a, b in runs(boundary, buildings, roads, gate):
         d = b - a
         L = d.length
         u = d / L
         sp = 3.6 if kind == 'fence' else 4.0
         nb = max(1, round(L / sp))
+        if kind == 'fence' and L / nb > 1.25 * sp:
+            nb += 1
         bay = L / nb
         for i in range(nb + 1):                                   # piers with flat stone caps
             c = a + u * (i * bay)
+            if any((c - q).length < 0.05 for q in piers):       # the joint starts at the run's last pier
+                continue
+            piers.append(c)
             if kind == 'fence':
                 obox(S, c, u, 0.26, 0.26, 0.0, 2.4, 0)
                 obox(S, c, u, 0.31, 0.31, 2.4, 2.5, 0)

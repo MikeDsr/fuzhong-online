@@ -29,7 +29,7 @@ NAMES = {'old_teach6': '教学楼', 'old_teach4': '教学楼',
          # the school's map board (refs/campus/official_map_board.jpg) + owner: the 民族餐厅 merged with the
          # 食堂 (one 餐厅); the tall block north of it is the 女生宿舍
          'dorm16': '女生宿舍', 'xuesheng_canting': '餐厅', 'minzu_canting': '餐厅',
-         'bangonglou': '国际学生公寓', 'dierketang': '国际教育中心', 'kejilou': '科技馆',
+         'bangonglou': '行政楼', 'dierketang': '国际教育中心', 'kejilou': '科技馆',
          'baogaoting': '学术报告厅', 'peidian_zonghe': '配电室', 'yitilou': '校史馆',
          'gym': '体育馆', 'nandamen': '南门'}
 REMOVED = {'zonghe_jiaoxue': 'not built: the area is a garden (园子)',

@@ -6,6 +6,7 @@ import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUti
 import type { Collider } from './world';
 import { PERF_OFF } from './perf';
 import { allowance, still, type Lods } from './lod';
+import { portals } from './portal';
 
 /**
  * Campus trees: one small .glb per variant (blender/lib/trees.py) drawn as InstancedMesh at the
@@ -86,6 +87,7 @@ class TreeCull {
   private fr = new THREE.Frustum();
   private pm = new THREE.Matrix4();
   private s = new THREE.Sphere();
+  private pl = new Float64Array(24);      // the frustum's planes, flat (this runs over every tree, twice a frame with a floor mirror)
 
   add(inst: THREE.InstancedMesh, scene: THREE.Scene, lods: Lods | null) {
     const n = inst.count, all = new Float32Array(inst.instanceMatrix.array as Float32Array);
@@ -137,15 +139,18 @@ class TreeCull {
   private update(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
     camera.updateMatrixWorld();
     this.fr.setFromProjectionMatrix(this.pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const s = this.s, c = this.cam.setFromMatrixPosition(camera.matrixWorld), per = allowance(renderer, camera);
+    const c = this.cam.setFromMatrixPosition(camera.matrixWorld), per = allowance(renderer, camera);
+    const pl = this.pl, ex = c.x, ey = c.y, ez = c.z, far = portals.on;
+    this.fr.planes.forEach((p, i) => { pl[i * 4] = p.normal.x; pl[i * 4 + 1] = p.normal.y; pl[i * 4 + 2] = p.normal.z; pl[i * 4 + 3] = p.constant; });
     for (const t of this.sets) {
-      const n = t.r.length;
+      const n = t.r.length, C = t.c;
       for (const l of t.lv) { l.k = 0; l.same = l.shown >= 0; }
-      for (let i = 0; i < n; i++) {
-        s.center.set(t.c[i * 3], t.c[i * 3 + 1], t.c[i * 3 + 2]);
-        s.radius = t.r[i];
-        if (!this.fr.intersectsSphere(s)) continue;
-        const allow = per * (t.box ? t.box.distanceToPoint(c) : Math.max(0, s.center.distanceTo(c) - s.radius));
+      trees: for (let i = 0; i < n; i++) {
+        const x = C[i * 3], y = C[i * 3 + 1], z = C[i * 3 + 2], r = t.r[i];
+        for (let q = 0; q < 24; q += 4) if (pl[q] * x + pl[q + 1] * y + pl[q + 2] * z + pl[q + 3] < -r) continue trees;   // (Frustum.intersectsSphere)
+        if (far && !portals.sees(x, y, z, r)) continue;
+        const dx = x - ex, dy = y - ey, dz = z - ez;
+        const allow = per * (t.box ? t.box.distanceToPoint(c) : Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - r));
         let w = t.lv.length - 1;
         while (w > 0 && t.from[w] > allow) w--;
         const l = t.lv[w], k = l.k++, dst = l.inst.instanceMatrix.array as Float32Array;

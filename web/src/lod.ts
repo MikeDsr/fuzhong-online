@@ -165,6 +165,7 @@ export class Lods {
     if (!this.items.length) return;
     const c = this.cam.setFromMatrixPosition(camera.matrixWorld), k = allowance(this.renderer, camera);
     for (const it of this.items) {
+      if (!it.mesh.layers.mask) continue;                    // (portal.ts left it out)
       const allow = k * (it.box ?? this.box(it)).distanceToPoint(c);
       let l = 0;
       while (l < ERR.length && ERR[l] <= allow) l++;

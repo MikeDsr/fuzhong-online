@@ -26,6 +26,7 @@ importlib.reload(G)
 sys.path.insert(0, HERE)
 import teach_old
 import kejiguan
+import wucheng
 importlib.reload(kejiguan)
 import girls_dorm
 import canteen
@@ -201,8 +202,15 @@ def building(M, C, b, kind, over):
     H = b.get('height') or floors * t['fh'] + 0.6
     fh = (H - 0.6) / floors
     mb = MB(f"bld_{b['id']}", [M[t['wall']], M['plinth'], M['roof']], C)
-    extrude_walls(mb, pts, 0.0, 0.6, 1)                 # stone plinth
-    extrude_walls(mb, pts, 0.6, H + 0.9, 0)             # walls up to the parapet top
+    skip = t.get('skip_face') or (lambda a, c: False)    # faces built elsewhere (wucheng.py)
+    if not t.get('skip_face'):
+        extrude_walls(mb, pts, 0.0, 0.6, 1)             # stone plinth
+        extrude_walls(mb, pts, 0.6, H + 0.9, 0)         # walls up to the parapet top
+    else:
+        for a, c in zip(pts, pts[1:] + pts[:1]):
+            if not skip(a, c):
+                for z0, z1, m in ((0.0, 0.6, 1), (0.6, H + 0.9, 0)):
+                    add_quad(mb, (*a, z0), (*c, z0), (*c, z1), (*a, z1), m)
     add_poly_face(mb, pts, H, 2)                        # roof
     # parapet: thin band inside the wall line
     n = len(pts)
@@ -224,7 +232,7 @@ def building(M, C, b, kind, over):
         a, c = Vector((*pts[i], 0)), Vector((*pts[(i + 1) % n], 0))
         d = c - a
         L = d.length
-        if L < 0.5:
+        if L < 0.5 or skip(pts[i], pts[(i + 1) % n]):
             continue
         u = d / L
         nrm = Vector((u.y, -u.x, 0))                    # outward
@@ -345,6 +353,11 @@ def ground_far(M, C):
         vl = [[Vector((x, y, 0.0)) for x, y in r] for r in loops]
         flat = [p for r in vl for p in r]
         vs = [far.bm.verts.new((p.x, p.y, pl[0] + pl[1] * p.x + pl[2] * p.y - 0.14)) for p in flat]
+        if pl[1] or pl[2]:                          # beside a wall-less ramp side the ground leans down: stay under it there
+            for v in vs:
+                if any(-0.3 < (v.co.x - q[0]) * q[2] + (v.co.y - q[1]) * q[3] < q[4] + 0.3 and
+                       abs((v.co.x - q[0]) * q[5] + (v.co.y - q[1]) * q[6]) < 0.3 for q in terrain.SOFT):
+                    v.co.z -= 0.35
         for tri in tessellate_polygon(vl):
             f = far.bm.faces.new([vs[i] for i in tri])
             f.normal_update()
@@ -437,8 +450,18 @@ def plant_trees(C):
         trees.topiary(f'tree_hedge_ball_{i}', R, H, 300 + i, coll)
         variants[f'hedge_ball_{i}'] = coll
         pl.append((f'hedge_ball_{i}', x, y, 0.0, 1.0))
+    # 五城路 (owner 2026-12-23): the low natural hedge along the north kerb and the clipped box hedges on the lawn, one
+    # module each, placed many times (level ground)
+    for key, (L, W, H, dens, shoots) in {'n': (3.4, 0.5, 0.52, 120.0, 0.16), 's': (6.2, 0.95, 0.85, 110.0, 0.025)}.items():
+        if any(h[0] == key for h in plaza.D.get('wu_hedge', [])):
+            coll = bpy.data.collections.new(f'tree_hedge_w{key}')
+            trees.hedge(f'tree_hedge_w{key}', [(-L / 2, -W / 2), (L / 2, -W / 2), (L / 2, W / 2), (-L / 2, W / 2)], H,
+                        400 + len(key), coll, density=dens, shoots=shoots)
+            variants[f'hedge_w{key}'] = coll
+            pl += [(f'hedge_w{key}', x, y, math.pi if turn else 0.0, 1.0) for k, x, y, turn in plaza.D['wu_hedge'] if k == key]
     trees.place(variants, pl, C)
-    web = os.path.join(ROOT, 'web', 'public', 'assets')
+    web = os.environ.get('FZ_WEB') or os.path.join(ROOT, 'web', 'public', 'assets')      # (FZ_WEB: a staging folder)
+    os.makedirs(os.path.join(web, 'campus'), exist_ok=True)
     trees.export_variants(variants, os.path.join(web, 'trees'))
     with open(os.path.join(web, 'campus', 'trees.json'), 'w') as f:
         json.dump({'variants': sorted(variants),
@@ -481,7 +504,10 @@ def main():
         bid = b['id']
         if bid in BUILDINGS:
             kind, over = BUILDINGS[bid]
-            heights[bid] = building(M, C_b, b, kind, over)
+            if bid in wucheng.FRONTS:                    # 五城路 north side: fronts from photos
+                heights[bid] = wucheng.build(M, C_b, b, building, kind)
+            else:
+                heights[bid] = building(M, C_b, b, kind, over)
         elif bid == 'gym':
             pass                                         # south.build_low (after the terrain)
         elif bid == 'zhuxitai':
@@ -510,13 +536,14 @@ def main():
     C_gd, C_so = collection('garden'), collection('south')
     garden.build(M, C_gd)
     south.build_static(M, C_so)
-    boundary.build(C_env, SITE['boundary'], SITE['buildings'], plaza.D['roads'])   # enclosure along the red line
+    boundary.build(C_env, SITE['boundary'], SITE['buildings'], plaza.D['roads'], plaza.D['nanmen'])   # enclosure along the red line
     # ground levels (owner): move everything to the terrain, then the retaining walls and the low-level
     # buildings that are modelled with absolute heights
     objs = [o for c in bpy.data.collections if c.name in ('gate', 'campus_bldg', 'campus_ground', 'environment',
                                                            'teach', 'plaza', 'sports', 'library', 'trees',
                                                            'garden', 'south') for o in c.objects]
     terrain.apply(objs)
+    terrain.open_under_roads()
     ground_far(M, C_g)
     F = plaza.D['fence']
     terrain.walls(C_env, SITE['boundary'], [F['north'], F.get('south', F['north'])] + F['west'])
@@ -528,6 +555,10 @@ def main():
         teach_in.build(M, collection('teach_in'))
         import canteen_in
         canteen_in.build(collection('canteen_in'))
+        import gym_in
+        gym_in.build(collection('gym_in'), -terrain.T['drop'])
+        import dorm_in
+        dorm_in.build(M, collection('dorm_in'), collection('dorm_block'))
     daylight(sun_elev=48, sun_az=-35, sun_strength=9.0, sky_strength=0.25)
     setup_cycles(samples=o['samples'], exposure=-0.4)
     tc = TRACK['centre']
