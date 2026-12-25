@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { DEFAULT_PROFILE, HAIR_COLORS, type Look } from './profile';
 
@@ -373,6 +374,56 @@ function buildHair(style: string, m: THREE.Material, scalp: THREE.Material, mesh
         at(rbox(0.09, 0.03, 0.09, 0.015), 0.0, 0.372, 0.06, -0.2, 0.1),
         ...sides(0.12, 0.2, 0.24, 0.03)];
   }
+}
+
+/**
+ * The same figure in a quarter of the draw calls (it was ~80 of the ~400 in a view: every box of the face, hair and shoes its own).
+ * What hangs on one joint becomes one mesh per picture and one for all plain colours, with colour and roughness per vertex. The
+ * joints stay, so it moves as before; nothing in the picture changes.
+ */
+export function fuse(a: Avatar): Avatar {
+  const plain = new Map<THREE.Side, THREE.MeshStandardMaterial>();
+  const plainMat = (side: THREE.Side) => {
+    let m = plain.get(side);
+    if (m) return m;
+    plain.set(side, m = new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1, side }));
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float rough;\nvarying float vRough;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRough = rough;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vRough;')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRough;');
+    };
+    m.customProgramCacheKey = () => 'fused_avatar';
+    return m;
+  };
+  for (const joint of [a.group, a.head, a.legL, a.legR, a.kneeL, a.kneeR, a.armL, a.armR, a.elbowL, a.elbowR]) {
+    const by = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    for (const o of joint.children.filter((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh[]) {
+      o.updateMatrix();
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(), mats = Array.isArray(o.material) ? o.material : [o.material];
+      g.applyMatrix4(o.matrix);
+      const all = [{ start: 0, count: g.attributes.position.count, materialIndex: 0 }];
+      for (const r of Array.isArray(o.material) ? g.groups : all) {
+        const m = mats[r.materialIndex ?? 0] as THREE.MeshStandardMaterial, p = new THREE.BufferGeometry();
+        for (const k of m.map ? ['position', 'normal', 'uv'] : ['position', 'normal']) {
+          const at = g.attributes[k];
+          p.setAttribute(k, new THREE.BufferAttribute((at.array as Float32Array).slice(r.start * at.itemSize, (r.start + r.count) * at.itemSize), at.itemSize));
+        }
+        if (!m.map) {
+          const c = new Float32Array(r.count * 3), q = new Float32Array(r.count).fill(m.roughness);
+          for (let i = 0; i < r.count; i++) m.color.toArray(c, i * 3);
+          p.setAttribute('color', new THREE.BufferAttribute(c, 3));
+          p.setAttribute('rough', new THREE.BufferAttribute(q, 1));
+        }
+        const to = m.map ? m : plainMat(m.side);
+        if (!by.has(to)) by.set(to, []);
+        by.get(to)!.push(p);
+      }
+      joint.remove(o);
+    }
+    for (const [m, list] of by) joint.add(new THREE.Mesh(BufferGeometryUtils.mergeGeometries(list), m));
+  }
+  return a;
 }
 
 /** Free the GPU buffers and textures of an avatar that is being replaced. */

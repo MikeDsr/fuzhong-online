@@ -5,11 +5,11 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { chunkMeshes } from './chunk';
-import { breather, pause } from './pace';
+import { breather, pause, settle } from './pace';
 import { PERF_OFF } from './perf';
 import { portals } from './portal';
 import { freeImage, sendTexture, type TexPacker } from './texpack';
-import { still, type Lods } from './lod';
+import { flat, still, type Lods } from './lod';
 import { Dorm, dormSeats, frameMatrix, type DormMeta } from './dorm';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -22,6 +22,7 @@ export interface Collider {
   static?: boolean; // the merged ground/walls of a model: the camera and the shadow look at these
   furniture?: boolean; // classroom desks and chairs: not stepped onto, and passed closer (narrow aisles)
   solid?: boolean;  // furniture the camera stays out of too (the dormitory's loft beds stand at its height)
+  ball?: number[];  // player.ts nearby(): where it is and how large
   off?: boolean;    // not there for now (dorm.ts: the storeys one is not on)
 }
 
@@ -43,11 +44,33 @@ export interface Door {
 /** A mesh's triangles in world space, positions only (for a collider), in small steps. */
 async function soup(g: THREE.BufferGeometry, mtx: THREE.Matrix4 | null, breathe: () => Promise<void>) {
   const p = g.attributes.position, ix = g.index, n = ix ? ix.count : p.count, out = new Float32Array(n * 3), v = new THREE.Vector3();
+  const A = flat(p) ? p.array as Float32Array : null, I = ix?.array;
   for (let i = 0; i < n; i++) {
     if (i % 8000 === 0) await breathe();
-    v.fromBufferAttribute(p, ix ? ix.getX(i) : i);
+    if (A) { const k = (I ? I[i] : i) * 3; v.set(A[k], A[k + 1], A[k + 2]); } else v.fromBufferAttribute(p, ix ? ix.getX(i) : i);
     if (mtx) v.applyMatrix4(mtx);
     out[i * 3] = v.x; out[i * 3 + 1] = v.y; out[i * 3 + 2] = v.z;
+  }
+  const r = new THREE.BufferGeometry();
+  r.setAttribute('position', new THREE.BufferAttribute(out, 3));
+  return r;
+}
+
+/** How many meshes stand on each geometry (one of its own can be moved in place, without a copy). */
+function usersOf(root: THREE.Object3D) {
+  const n = new Map<THREE.BufferGeometry, number>();
+  root.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (g) n.set(g, (n.get(g) ?? 0) + 1); });
+  return n;
+}
+
+/** Colliders' triangles (soup) one after the other in one list, in small steps. */
+async function join(list: THREE.BufferGeometry[], breathe: () => Promise<void>) {
+  const out = new Float32Array(list.reduce((s, g) => s + g.attributes.position.array.length, 0));
+  let at = 0;
+  for (const g of list) {
+    const a = g.attributes.position.array as Float32Array;
+    for (let i = 0; i < a.length; i += 300000) { await breathe(); out.set(a.subarray(i, i + 300000), at + i); }
+    at += a.length;
   }
   const r = new THREE.BufferGeometry();
   r.setAttribute('position', new THREE.BufferAttribute(out, 3));
@@ -69,6 +92,25 @@ async function place(g: THREE.BufferGeometry, mtx: THREE.Matrix4, breathe: () =>
 async function bounds(g: THREE.BufferGeometry, breathe: () => Promise<void>) {
   if (g.boundingSphere) return;
   const p = g.attributes.position, ix = g.index, n = ix ? ix.count : p.count, v = new THREE.Vector3(), box = new THREE.Box3();
+  if (flat(p) && ix) {                                     // (the same sums on plain numbers)
+    const A = p.array as Float32Array, I = ix.array, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i++) {
+      if (i % 20000 === 0) await breathe();
+      for (let k = I[i] * 3, a = 0; a < 3; a++, k++) { if (A[k] < lo[a]) lo[a] = A[k]; if (A[k] > hi[a]) hi[a] = A[k]; }
+    }
+    box.min.fromArray(lo); box.max.fromArray(hi);
+    const c = box.getCenter(new THREE.Vector3());
+    let d = 0;
+    for (let i = 0; i < n; i++) {
+      if (i % 20000 === 0) await breathe();
+      const k = I[i] * 3, x = A[k] - c.x, y = A[k + 1] - c.y, z = A[k + 2] - c.z, q = x * x + y * y + z * z;
+      if (q > d) d = q;
+    }
+    if (g.boundingSphere) return;
+    g.boundingBox ??= box;
+    g.boundingSphere = new THREE.Sphere(c, Math.sqrt(d));
+    return;
+  }
   for (let i = 0; i < n; i++) { if (i % 20000 === 0) await breathe(); box.expandByPoint(v.fromBufferAttribute(p, ix ? ix.getX(i) : i)); }
   const c = box.getCenter(new THREE.Vector3());
   let d = 0;
@@ -201,8 +243,9 @@ export class World {
     if (terrace) this.colliders.push({ mesh: this.mergeCollider([terrace]), furniture: true });
     await this.addDoors(doorObjs);
     if (dir.endsWith('/campus')) this.canteenLetters(root);
+    if (!PERF_OFF) this.batchDoors(root, this.doors);                     // (the gym's street doors alone were 80 draw calls)
     if (!PERF_OFF) await chunkMeshes(root, 40, 1e6, 20000);               // (performance: pieces out of view are skipped)
-    await this.packer?.packAll(root);
+    await this.upload(root);                                              // (models too: sent when first seen, they held up the walk)
     void this.lods?.add(root);
     still(root);
     if (!PERF_OFF) portals.add(root);
@@ -281,8 +324,7 @@ export class World {
     const meta = await get(`${dir}/bake.json`).then((b) => JSON.parse(new TextDecoder().decode(b)));
     const gltf = await loader.parseAsync(await get(`${dir}/scene.glb`), `./${dir}/`);
     const root = gltf.scene;
-    root.visible = false;
-    this.scene.add(root);
+    root.visible = false;                         // (into the scene when all is done: three.js goes over thousands of parts every frame)
     const { staticGeos, doorObjs } = await this.prepare(root, meta, dir, get);
     const furn = furniture ? staticGeos.filter((g) => g.userData.vbaked) : [];
     // (all of it in small steps with pauses between them, the search trees in a worker: the opening's button and the
@@ -308,8 +350,8 @@ export class World {
     await this.upload(root);
     void this.lods?.add(root);
     still(root);
+    this.scene.add(root);
     if (meta.frame) portals.hall(meta.frame);                             // (what its windows do not show is not drawn)
-    if (dir.endsWith('/gym_in')) this.gymIn = true;                       // (its floor is there now: the street doors open)
     return root;
   }
 
@@ -338,33 +380,39 @@ export class World {
     const cols: Record<string, THREE.BufferGeometry[]> = {};
     for (const { k } of canon) { sets[k] = []; cols[k] = []; }
     const tc = new THREE.Vector3();
-    const meshes: THREE.Mesh[] = [];
+    const meshes: THREE.Mesh[] = [], users = usersOf(root);
     root.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
     const breathe = breather();
     for (const m of meshes) {
       await breathe();
       const g0 = m.geometry.index ? m.geometry : BufferGeometryUtils.mergeVertices(m.geometry);
-      const g = g0.clone();
+      const g = users.get(g0)! > 1 ? g0.clone() : g0;      // (the loaded model itself is not kept)
       await place(g, m.matrixWorld, breathe);
       const pos = g.attributes.position, idx = g.index!;
-      const out: Record<string, number[]> = {};
-      for (const { k } of canon) out[k] = [];
+      // which set each triangle goes to, then the lists, at their own size
+      const names = canon.map((e) => e.k), to = new Uint8Array(idx.count / 3), many = names.map(() => 0), into = (i: number, k: string) => { const q = names.indexOf(k); to[i / 3] = q; many[q]++; };
       for (let i = 0; i < idx.count; i += 3) {
         if (i % 6000 === 0) await breathe();
         const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
         tc.set((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3,
           (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3);
         const inBox = boxes.find((e) => e.b.containsPoint(tc));
-        if (inBox && out[inBox.k]) { out[inBox.k].push(a, b, c); continue; }
+        if (inBox && names.includes(inBox.k)) { into(i, inBox.k); continue; }
         let best = canon[0], bd = Infinity;
         for (const e of canon) { const d = e.c.distanceToSquared(tc); if (d < bd) { bd = d; best = e; } }
-        out[best.k].push(a, b, c);
+        into(i, best.k);
+      }
+      const out = Object.fromEntries(names.map((k, q) => [k, new Uint32Array(many[q] * 3)])), at = names.map(() => 0);
+      for (let i = 0; i < idx.count; i += 3) {
+        if (i % 30000 === 0) await breathe();
+        const q = to[i / 3], o = out[names[q]];
+        for (let j = 0; j < 3; j++) o[at[q]++] = idx.getX(i + j);
       }
       for (const { k } of canon) {
         if (!out[k].length) continue;
         const gk = new THREE.BufferGeometry();
         for (const [name, attr] of Object.entries(g.attributes)) gk.setAttribute(name, attr);
-        gk.setIndex(out[k]);
+        gk.setIndex(new THREE.BufferAttribute(out[k], 1));
         sets[k].push(new THREE.Mesh(gk, m.material));
         cols[k].push(await soup(gk, null, breathe));
         await breathe();
@@ -373,7 +421,7 @@ export class World {
     const colGeo: Record<string, THREE.BufferGeometry | null> = {};
     const mid: Record<string, THREE.Vector3> = {};
     for (const { k } of canon) {
-      colGeo[k] = cols[k].length ? BufferGeometryUtils.mergeGeometries(cols[k]) : null;
+      colGeo[k] = cols[k].length ? await join(cols[k], breathe) : null;
       if (colGeo[k]) {
         (colGeo[k] as any).boundsTree = await treeFor(colGeo[k]!);
         if (!colGeo[k]!.boundingBox) colGeo[k]!.computeBoundingBox();
@@ -408,10 +456,10 @@ export class World {
         this.colliders.push({ mesh: cm, furniture: true });
       }
     }
-    this.scene.add(all);
     await this.upload(all);
     void this.lods?.add(all);
     still(all);
+    this.scene.add(all);
     return all;
   }
 
@@ -438,12 +486,12 @@ export class World {
     // the triangles, module by module
     const sets: Record<string, THREE.Mesh[]> = {}, walls: Record<string, THREE.BufferGeometry[]> = {}, furn: typeof walls = {};
     for (const n of names) { sets[n] = []; walls[n] = []; furn[n] = []; }
-    const doorMeshes = new Set<THREE.Object3D>(doorObjs), meshes: THREE.Mesh[] = [];
+    const doorMeshes = new Set<THREE.Object3D>(doorObjs), meshes: THREE.Mesh[] = [], users = usersOf(src);
     src.traverse((o) => { if ((o as THREE.Mesh).isMesh && !doorMeshes.has(o)) meshes.push(o as THREE.Mesh); });
     const breathe = breather();
     for (const m of meshes) {
       const g0 = m.geometry.index ? m.geometry : BufferGeometryUtils.mergeVertices(m.geometry);
-      const g = g0.clone();
+      const g = users.get(g0)! > 1 ? g0.clone() : g0;      // (the loaded model itself is not kept)
       await place(g, m.matrixWorld, breathe);
       const pos = g.attributes.position, idx = g.index!, out: Record<string, number[]> = {};
       for (let i = 0; i < idx.count; i += 3) {
@@ -470,7 +518,7 @@ export class World {
       col[n] = [];
       for (const [list, furniture] of [[walls[n], false], [furn[n], true]] as [THREE.BufferGeometry[], boolean][]) {
         if (!list.length) continue;
-        const geo = BufferGeometryUtils.mergeGeometries(list);
+        const geo = await join(list, breathe);
         (geo as any).boundsTree = await treeFor(geo);
         col[n].push({ geo, furniture });
       }
@@ -520,15 +568,14 @@ export class World {
       dorm.places.push({ mod, b, k, group, colliders, doors: this.doors.slice(from),
         boxes: dm.mods[mod].b.map((q) => new THREE.Box3(new THREE.Vector3(q[0], q[1], q[2]), new THREE.Vector3(q[3], q[4], q[5])).applyMatrix4(toB)) });
     }
-    this.scene.add(all);
     await pause();
     this.batchDoors(all, this.doors.slice(first));
     await this.upload(all);
     void this.lods?.add(all);
     still(all);
+    this.scene.add(all);
     for (const b of Object.keys(dm.floors)) dorm.ways[b] = this.doors.filter((d) => d.obj.name.startsWith(`door_dorm${b}_in`));
     dorm.ready();
-    this.dormIn = true;
     return dorm;
   }
 
@@ -661,8 +708,7 @@ export class World {
 
   /** The same, off the page's thread (loadPart: the game is already there). */
   private async mergeColliderSoft(geos: THREE.BufferGeometry[]) {
-    await pause();
-    const merged = BufferGeometryUtils.mergeGeometries(geos);
+    const merged = await join(geos, breather());
     (merged as any).boundsTree = await treeFor(merged);
     const m = new THREE.Mesh(merged);
     m.visible = false;
@@ -678,7 +724,9 @@ export class World {
       if (m?.map) all.add(m.map);
       if (m?.lightMap) all.add(m.lightMap);
     });
-    for (const t of all) { await sendTexture(this.renderer, t); freeImage(t); await pause(); }
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    for (const t of all) { await sendTexture(this.renderer, t); freeImage(t); await settle(gl); }
+    let sent = 0;                                          // (bytes of models since the card was last waited for)
     // the models too, one at a time (drawn once into a single pixel): all at once on the first step into the building was a hitch
     const rt = new THREE.WebGLRenderTarget(1, 1), s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(), seen = new Set<THREE.BufferGeometry>();
     const mat = new THREE.MeshBasicMaterial(), m = new THREE.Mesh(new THREE.BufferGeometry(), mat);
@@ -698,7 +746,9 @@ export class World {
       this.renderer.setRenderTarget(rt);
       this.renderer.render(s, cam);
       this.renderer.setRenderTarget(was);
-      await pause();
+      for (const a of Object.values(o.geometry.attributes)) sent += (a as THREE.BufferAttribute).array?.byteLength ?? 0;
+      if (sent > 8e6) { sent = 0; await settle(gl); }
+      await breathe();
     }
     rt.dispose(); mat.dispose();
   }
@@ -817,10 +867,18 @@ export class World {
     }
   }
 
+  private seatsBy: Seat[] = [];
+  private seatsAt = new THREE.Vector3(Infinity, 0, 0);
+  private seatsOf = -1;
   /** The nearest free chair within reach of p (classrooms whose furniture is shown). */
   seatNear(p: THREE.Vector3, reach = 0.95): Seat | null {
     let best: Seat | null = null, bd = reach;
-    for (const s of this.seats) {
+    // (thousands of seats: the ones within 4 m, looked up anew every 2 m)
+    if (this.seatsOf !== this.seats.length || !(this.seatsAt.distanceToSquared(p) < 4)) {
+      this.seatsOf = this.seats.length; this.seatsAt.copy(p);
+      this.seatsBy = this.seats.filter((s) => Math.abs(s.p.x - p.x) < 4 && Math.abs(s.p.z - p.z) < 4);
+    }
+    for (const s of this.seatsBy) {
       const dx = s.p.x - p.x;
       if (dx >= bd || -dx >= bd || Math.abs(s.p.y - p.y) > 0.6 || !s.room.visible || !s.room.parent?.visible) continue;
       const d = Math.hypot(dx, s.p.z - p.z);
@@ -846,10 +904,16 @@ export class World {
   }
 
   /** The dormitories' street doors stay shut until their inside is there (behind them is an empty shell without floors). */
-  private dormIn = false;
-  private gymIn = false;                             // (the gym's likewise)
+  dormIn = false;
+  gymIn = false;                             // (the gym's likewise)
   private opens(d: Door) { return d.label !== '寝室门' && (this.dormIn || !d.obj.name.startsWith('door_dorm')) &&
     (this.gymIn || !d.obj.name.startsWith('door_gym')); }
+
+  /** A door by p that stays shut because its inside is still being unpacked: its name (main.ts says so; owner 2026-12-24: 有些门打不开). */
+  waiting(p: THREE.Vector3, radius = 2.4) {
+    if (this.dormIn && this.gymIn) return null;
+    return this.doors.find((d) => d.label !== '寝室门' && !this.opens(d) && d.center.distanceTo(p) < radius)?.label ?? null;
+  }
 
   /** facing: the dormitory's doors stand close together on both sides of a narrow corridor: there the one looked at. */
   doorNear(p: THREE.Vector3, facing: number, radius = 2.4) {

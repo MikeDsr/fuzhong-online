@@ -823,10 +823,17 @@ for cx_ in (-31.2, -44.6, -46.3, -59.2, -73.4, -86.6, -88.2):
 manholes.append([-56.0, 24.2, 0.012])                     # x, y, level (asphalt)
 
 _roads_all = roads.union(REAR_YARD.difference(unary_union(REAR_BEDS)))
+# what is really built in the road's surface: the yard round the row of houses too, one piece without a seam (the strips between the
+# houses began 15 cm behind the slab: closed)
+_yard = unary_union([q for q in _cut_arm(polys_list(walk), 0.01) if q.within(YARD.buffer(0.1))]).buffer(0.08, join_style=2).buffer(-0.08, join_style=2)
+_yard = _yard.union(box(22.3, 140.45, 25.0, 143.3))                  # (the corner by the bamboo bed was bare ground)
+_surface = unary_union([_roads_all, _yard]).buffer(0.011, join_style=2).buffer(-0.011, join_style=2)
 data = {
     'roads': polys(_roads_all),
     'wucai': polys(wucai),
-    'walk': [poly_json(q) for q in _cut_arm(polys_list(walk), 0.01)],
+    'walk': [poly_json(q) for q in _cut_arm(polys_list(walk), 0.01) if not q.within(YARD.buffer(0.1))],
+    'yard': [poly_json(q) for q in _cut_arm(polys_list(walk), 0.01) if q.within(YARD.buffer(0.1))],   # round the row of houses: like the road
+    'road_surface': polys(_surface),
     'lawn': [poly_json(q) for p in _lawn_d for q in getattr(p.buffer(-KERB), 'geoms', [p.buffer(-KERB)])],
     'kerb': [poly_json(q) for p in _lawn_d for q in getattr(p.difference(p.buffer(-KERB)), 'geoms',
                                                          [p.difference(p.buffer(-KERB))])],

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildAvatar, disposeAvatar, type Avatar } from '../avatar';
+import { buildAvatar, disposeAvatar, fuse, type Avatar } from '../avatar';
 import { gait, newJoints, strideRate, type Joints } from '../gait';
 import type { Frame } from '../input';
 import type { Player } from '../player';
@@ -75,7 +75,7 @@ export class Pong {
     this.back = player.pos.clone();
     crowd.paused.pong = true;
     const npc = crowd.figs.find((f) => f.p.fixed === 'pong' && f.p.slot === 0)!.p;
-    const a = buildAvatar({ gender: npc.gender, hair: npc.hair, hairColor: npc.hairColor }, true);
+    const a = fuse(buildAvatar({ gender: npc.gender, hair: npc.hair, hairColor: npc.hairColor }, true));
     scene.add(a.group);
     const mk = (av: Avatar): Body => {
       const bat = makePaddle();

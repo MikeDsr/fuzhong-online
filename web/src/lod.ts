@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { breather, pause } from './pace';
+import { breather } from './pace';
 import { PERF_OFF } from './perf';
 import type { LodDone, LodJob } from './lod.worker';
 
@@ -33,6 +33,9 @@ export function allowance(renderer: THREE.WebGLRenderer, camera: THREE.Camera, r
   const H = rt ? rt.height : renderer.getDrawingBufferSize(size).y;
   return (rt ? LOD.mirrorPx : LOD.px) * 2 / camera.projectionMatrix.elements[5] / H;
 }
+
+/** Plain numbers one after the other (then they can be copied in one go). */
+export const flat = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => !(a as any).isInterleavedBufferAttribute && a.array instanceof Float32Array && a.itemSize === 3;
 
 interface Item { mesh: THREE.Mesh; geo: (THREE.BufferGeometry | null)[]; box: THREE.Box3 | null }
 
@@ -81,14 +84,16 @@ export class Lods {
     for (const [pos, meshes] of groups) {
       const geos = [...new Set(meshes.map((m) => m.geometry))], m0 = meshes[0];
       const P = new Float32Array(pos.count * 3);
-      for (let i = 0; i < pos.count; i++) { if (i % 20000 === 0) await breathe(); P[i * 3] = pos.getX(i); P[i * 3 + 1] = pos.getY(i); P[i * 3 + 2] = pos.getZ(i); }
+      if (flat(pos)) P.set(pos.array.subarray(0, P.length));
+      else for (let i = 0; i < pos.count; i++) { if (i % 20000 === 0) await breathe(); P[i * 3] = pos.getX(i); P[i * 3 + 1] = pos.getY(i); P[i * 3 + 2] = pos.getZ(i); }
       const c = (m0.material as THREE.MeshBasicMaterial).vertexColors ? m0.geometry.attributes.color as THREE.BufferAttribute : null;
       const C = c ? new Float32Array(pos.count * 3) : null;
       if (c && C) for (let i = 0; i < c.count; i++) { if (i % 20000 === 0) await breathe(); C[i * 3] = Math.sqrt(c.getX(i)); C[i * 3 + 1] = Math.sqrt(c.getY(i)); C[i * 3 + 2] = Math.sqrt(c.getZ(i)); }
-      const pieces = geos.map((g) => Uint32Array.from(g.index!.array as ArrayLike<number>));
+      const pieces = geos.map((g) => new Uint32Array(g.index!.array as ArrayLike<number>));
       const job: LodJob = { id: ++this.id, pos: P, attr: C, per: [30, 30, 30], thin: true, open: !!C || !(m0.material as THREE.MeshBasicMaterial).map, scale: m0.matrixWorld.getMaxScaleOnAxis(), pieces, errors: ERR };
       all.push(this.run(job).then((d) => { if (d) this.take(geos, meshes, d); }));
-      await pause();
+      if (all.length > 2) await all[all.length - 3];       // (not everything's copies at once: rubbish to collect while one walks)
+      await breathe();
     }
     await Promise.all(all);
   }

@@ -171,7 +171,23 @@ export class TexPacker {
     await sendTexture(renderer, t);                           // (and its mip levels)
     const src = (renderer.properties.get(t) as { __webglTexture: WebGLTexture }).__webglTexture;
     const levels = Math.floor(Math.log2(Math.max(W, H))) + 1;
-    const mips: { data: Uint8Array; width: number; height: number }[] = [];
+    // the new texture, empty; the blocks go into it from one buffer on the card to the other (they used to come back to the page and
+    // go out again: 16 MB for a 4K picture, and rubbish to collect)
+    const mips = Array.from({ length: levels }, (_, l) => ({ data: null, width: Math.max(1, W >> l), height: Math.max(1, H >> l) }));
+    const c = new THREE.CompressedTexture(mips as any, W, H, (this.kind === 'bc7' ? THREE.RGBA_BPTC_Format : THREE.RGBA_ASTC_4x4_Format) as any);
+    c.name = t.name;
+    c.colorSpace = t.colorSpace;
+    c.wrapS = t.wrapS; c.wrapT = t.wrapT;
+    c.magFilter = t.magFilter; c.minFilter = t.minFilter;
+    c.anisotropy = t.anisotropy;
+    c.channel = t.channel;
+    c.offset.copy(t.offset); c.repeat.copy(t.repeat); c.center.copy(t.center); c.rotation = t.rotation;
+    c.needsUpdate = true;
+    c.source.dataReady = false;
+    renderer.initTexture(c);
+    c.source.dataReady = true;
+    const packed = (renderer.properties.get(c) as { __webglTexture: WebGLTexture }).__webglTexture;
+    const fmt = this.kind === 'bc7' ? 0x8E8D : 0x93D0;            // (sRGB: takes() lets nothing else through)
     const target = gl.createTexture()!, fb = gl.createFramebuffer()!, bw = Math.ceil(W / 4), bh = Math.ceil(H / 4);
     gl.bindTexture(gl.TEXTURE_2D, target);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, bw, bh);
@@ -181,7 +197,6 @@ export class TexPacker {
     for (let l = 0; l < levels; l++) {
       const w = Math.max(1, W >> l), h = Math.max(1, H >> l), cw = Math.ceil(w / 4), ch = Math.ceil(h / 4);
       const strips = Math.max(1, Math.ceil(cw * ch / 300000));   // (in pieces: the opening's pictures share the card)
-      const data = new Uint8Array(cw * ch * 16);
       for (let s = 0; s < strips; s++) {
         const y0 = Math.floor(ch * s / strips), y1 = Math.floor(ch * (s + 1) / strips), n = cw * (y1 - y0) * 16;
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -199,7 +214,7 @@ export class TexPacker {
         // read back without making the page wait for the card
         const pbo = gl.createBuffer()!;
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-        gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ);
+        gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_COPY);
         gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
         gl.readPixels(0, y0, cw, y1 - y0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
@@ -214,26 +229,19 @@ export class TexPacker {
           if (st === gl.WAIT_FAILED) break;
         }
         gl.deleteSync(done);
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data, y0 * cw * 16, n);
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        renderer.state.activeTexture(gl.TEXTURE0);
+        renderer.state.bindTexture(gl.TEXTURE_2D, packed);
+        gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pbo);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.compressedTexSubImage2D(gl.TEXTURE_2D, l, 0, y0 * 4, w, Math.min(h, y1 * 4) - y0 * 4, fmt, n, 0);
+        gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+        renderer.state.unbindTexture();
         gl.deleteBuffer(pbo);
       }
-      mips.push({ data, width: w, height: h });
     }
     gl.deleteFramebuffer(fb);
     gl.deleteTexture(target);
     renderer.resetState();
-    const c = new THREE.CompressedTexture(mips as any, W, H, (this.kind === 'bc7' ? THREE.RGBA_BPTC_Format : THREE.RGBA_ASTC_4x4_Format) as any);
-    c.name = t.name;
-    c.colorSpace = t.colorSpace;
-    c.wrapS = t.wrapS; c.wrapT = t.wrapT;
-    c.magFilter = t.magFilter; c.minFilter = t.minFilter;
-    c.anisotropy = t.anisotropy;
-    c.channel = t.channel;
-    c.offset.copy(t.offset); c.repeat.copy(t.repeat); c.center.copy(t.center); c.rotation = t.rotation;
-    c.needsUpdate = true;
-    renderer.initTexture(c);
     c.mipmaps = [];                                           // (on the card now)
     this.stats.n++;
     this.stats.before += W * H * 4 * 1.333 / 1048576; this.stats.after += W * H * 1.333 / 1048576;

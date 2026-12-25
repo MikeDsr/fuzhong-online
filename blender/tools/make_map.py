@@ -32,7 +32,7 @@ data = {
     'streets': [r([(-260, sy['far_edge']), (220, sy['far_edge']), (220, sy['red_line']), (-260, sy['red_line'])]),
                 r([a, b, d, c])],
     'roads': polys(P['roads']),
-    'paving': polys(P['wucai']) + polys(P['walk']),
+    'paving': polys(P['wucai']) + polys(P['walk']) + polys(P.get('yard', [])),
     'lawn': polys(P['lawn']),
     'pool': P['pool'],
     'trees': [[round(x, 1), round(y, 1), round(TREE_R[v.split('_')[0]] * s, 1)] for v, x, y, _, s in P['trees']],

@@ -101,7 +101,8 @@ def build(M, C):
     granite = detail_mat('granite', 0.7)
     # roads
     r = MB('plaza_roads', [detail_mat('asphalt', 0.85)], C)
-    for p in D['roads']:                      # one surface everywhere (owner 2026-12-24: a lighter 五城路 broke off at the main road)
+    # (road_surface: with the yard round the row of houses in one piece; owner 2026-12-24: a light slab stood out there)
+    for p in D['road_surface']:               # one surface everywhere (owner 2026-12-24: a lighter 五城路 broke off at the main road)
         slab(r, p, Z_ROAD)
     weld(r)
     detail_uv(r)

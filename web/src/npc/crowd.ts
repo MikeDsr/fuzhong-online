@@ -9,7 +9,7 @@ import { BALL_R, HOOP, PONG, basketball, badminton, makeBall, makePaddle, makePo
 import { BLOCKED_LINE, GUARD_LINES, STUDENT_LINES, TEACHER_LINES } from './lines';
 import type { Nav } from './nav';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Lods } from '../lod';
+import { still, type Lods } from '../lod';
 
 /**
  * Draws the NPCs and lets them notice you. The brain (and games.ts for the two pairs who are always
@@ -31,6 +31,7 @@ interface Figure {
   seen: boolean; said: number; near: number; blockedSaid: number;
   x: number; y: number; z: number; visible: boolean;
   play: Play | null;
+  rest: number;               // frames not to look at it: far off or indoors
   hand: THREE.Matrix4;        // right forearm (for a racket, the ball)
   handL: THREE.Matrix4;
 }
@@ -49,6 +50,7 @@ class Slot {
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
     scene.add(this.mesh);
+    still(this.mesh);
   }
   put(m: THREE.Matrix4, c: THREE.Color) {
     this.mesh.setMatrixAt(this.n, m);
@@ -58,8 +60,10 @@ class Slot {
   flush() {
     this.mesh.count = this.n;
     this.mesh.visible = this.n > 0;      // (an empty part is skipped altogether, not set up for 0 instances)
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    if (this.n) for (const [a, w] of [[this.mesh.instanceMatrix, 16], [this.mesh.instanceColor!, 3]] as [THREE.InstancedBufferAttribute, number][]) {
+      a.clearUpdateRanges(); a.addUpdateRange(0, this.n * w);       // (only the people there are, not room for all)
+      a.needsUpdate = true;
+    }
     this.n = 0;
   }
 }
@@ -137,7 +141,7 @@ export class Crowd {
         yaw: 0, phase: hash(p.id, 3) * 6.28, idle: hash(p.id, 4) * 10, headYaw: 0, nod: 0, j: newJoints(),
         ox: 0, oz: 0, seen: false, said: -1e9, near: 0, blockedSaid: -1e9, x: 0, y: 0, z: 0, visible: false,
         play: p.fixed === 'ball' || p.fixed === 'shuttle' || p.fixed === 'pong' ? { x: 0, y: 0, dx: 0, dy: 1, moving: 0, act: 'idle', u: 0, jump: 0 } : null,
-        hand: new THREE.Matrix4(), handL: new THREE.Matrix4(),
+        hand: new THREE.Matrix4(), handL: new THREE.Matrix4(), rest: this.figs.length % 6,
       });
     }
     for (const [g, n] of uses) this.slots.set(g, new Slot(g, mat, n, scene));
@@ -176,12 +180,13 @@ export class Crowd {
     for (const r of [...this.rackets, ...this.paddles]) r.visible = false;
     for (const f of this.figs) {
       f.visible = false;
+      if (f.rest > 0) { f.rest--; continue; }      // (nobody sees them: where they are is asked again a few frames later)
       let st = this.brain.state(f.p, T, this.st);
       if (st && f.play) st = this.game(f, T, st);
-      if (!st || !st.visible || st.fade < 0.5) { f.seen = false; continue; }
+      if (!st || !st.visible || st.fade < 0.5) { f.seen = false; if (!f.play) f.rest = 5; continue; }
       let x = st.x, z = -st.y;
       const d2 = (x - cam.x) ** 2 + (z - cam.z) ** 2;
-      if (d2 > FAR * FAR) { f.seen = false; continue; }
+      if (d2 > FAR * FAR) { f.seen = false; if (!f.play && d2 > (FAR + 15) ** 2) f.rest = 9; continue; }
       // a player in the way: step aside (eased); someone walking says so
       const px = player.x - x, pz = player.z - z, pd = Math.hypot(px, pz);
       let wantX = 0, wantZ = 0;

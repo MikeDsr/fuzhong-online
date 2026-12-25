@@ -3,7 +3,7 @@ import type { MeshBVH } from 'three-mesh-bvh';
 import type { Frame } from './input';
 import type { Collider, Seat } from './world';
 import type { Hands } from './piano';
-import { FIG_SCALE, buildAvatar, disposeAvatar, type Avatar } from './avatar';
+import { FIG_SCALE, buildAvatar, fuse, disposeAvatar, type Avatar } from './avatar';
 import type { Look } from './profile';
 import { gait, newJoints } from './gait';
 
@@ -14,6 +14,7 @@ const WALK = 4.6;     // owner: normal walking as fast as the old run
 const RUN = 7.5;
 const GRAVITY = -22;
 const JUMP_V = 6.2;
+const CAM_K = 22;      // how fast the view follows (1/s): it trails 1/22 s behind, as it did at 60-120 frames
 const STEP = 0.45;     // walk up kerbs and steps up to this height (the 主席台 tiers are 0.4 m)
 const STEP_N = 6;
 const R_FURN = 0.2;     // capsule radius against classroom furniture: the aisles between desks are 0.43 m
@@ -62,7 +63,7 @@ export class Player {
   sens = 1;          // look sensitivity multiplier (menu → 设置)
 
   constructor(private scene: THREE.Scene, spawn: THREE.Vector3, yaw: number, look?: Look) {
-    this.avatar = buildAvatar(look, true);
+    this.avatar = fuse(buildAvatar(look, true));
     this.avatar.group.scale.setScalar(FIG_SCALE);
     this.pos.copy(spawn);
     this.yaw = this.facing = yaw;
@@ -72,7 +73,7 @@ export class Player {
   /** Swap the avatar for another look (menu → 角色); position, facing and pose carry over. */
   setLook(look: Look) {
     const old = this.avatar;
-    const a = buildAvatar(look, true);
+    const a = fuse(buildAvatar(look, true));
     a.group.scale.setScalar(FIG_SCALE);
     a.group.position.copy(old.group.position);
     a.group.rotation.copy(old.group.rotation);
@@ -246,7 +247,10 @@ export class Player {
     this.ray.set(this.tA.set(this.pos.x, this.pos.y + 0.5, this.pos.z), this.tB.set(0, -1, 0));
     this.ray.far = 6;
     this.ray.firstHitOnly = true;
-    const statics = all.filter((c) => c.static && !c.off).map((c) => c.mesh);   // campus + 教学楼 interior
+    // (one pass over the 3500 colliders for both lists, no new arrays: they were rubbish to collect every frame)
+    const statics = this.floors, solids = this.solids;      // campus + 教学楼 interior; what the camera stays out of
+    statics.length = solids.length = 0;
+    for (const c of all) if (!c.off) { if (c.static) statics.push(c.mesh); if (c.static || c.solid) solids.push(c.mesh); }
     const hit = this.ray.intersectObjects(statics, false)[0];
     this.shadow.visible = !!hit && !this.firstPerson;
     if (hit) {
@@ -255,8 +259,10 @@ export class Player {
       this.shadow.scale.setScalar(fade);
     }
 
-    this.updateCamera(dt, camera, all.filter((c) => (c.static || c.solid) && !c.off).map((c) => c.mesh));
+    this.updateCamera(dt, camera, solids);
   }
+  private floors: THREE.Mesh[] = [];
+  private solids: THREE.Mesh[] = [];
 
   private stepRes = new THREE.Vector3();
   private stepFrom = new THREE.Vector3();
@@ -319,7 +325,6 @@ export class Player {
    * its bounding sphere comes within the capsule's reach plus this frame's move and a wide margin (steps, probes
    * ahead, snapping down), so the result is the same as testing them all.
    */
-  private balls = new Map<Collider, number[]>();
   /** The wider surroundings (6 m more), from which each frame picks: gone through anew after 2 m, 20 frames or when colliders were added. */
   private wide: Collider[] = [];
   private wideAt = new THREE.Vector3(Infinity, 0, 0);
@@ -336,12 +341,12 @@ export class Player {
       if (c.off && !anew) continue;
       // where it is: worked out again only after it has moved (about 900 of them, nearly all still)
       const e = c.mesh.matrixWorld.elements;
-      let b = this.balls.get(c);
+      let b = c.ball;
       if (!b || b[4] !== e[0] || b[5] !== e[2] || b[6] !== e[12] || b[7] !== e[13] || b[8] !== e[14]) {
         const g = c.mesh.geometry;
         if (!g.boundingSphere) g.computeBoundingSphere();
         const s = this.sph.copy(g.boundingSphere!).applyMatrix4(c.mesh.matrixWorld);
-        this.balls.set(c, b = [s.center.x, s.center.y, s.center.z, s.radius, e[0], e[2], e[12], e[13], e[14]]);
+        c.ball = b = [s.center.x, s.center.y, s.center.z, s.radius, e[0], e[2], e[12], e[13], e[14]];
       }
       const dx = b[0] - cx, dy = b[1] - cy, dz = b[2] - cz, r = b[3] + reach, d = dx * dx + dy * dy + dz * dz;
       if (anew && d < (r + 6) * (r + 6)) this.wide.push(c);
@@ -395,6 +400,8 @@ export class Player {
 
   private camTarget = new THREE.Vector3();
   private camWant = new THREE.Vector3();
+  private camWas = new THREE.Vector3();    // where it wanted to be the frame before
+  private camOn = false;
   private tC = new THREE.Vector3();
   private tD = new THREE.Vector3();
   /** The building the camera must stay in (its frame, and its inside there: x, y), while the player is in the dormitories. */
@@ -404,6 +411,7 @@ export class Player {
     const cp = Math.cos(this.pitch);
     const dir = this.tA.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
     if (this.firstPerson) {
+      this.camOn = false;
       camera.position.set(this.pos.x, this.pos.y + EYE - this.sitDrop, this.pos.z);
       camera.lookAt(this.tB.copy(camera.position).add(dir));
       return;
@@ -424,8 +432,17 @@ export class Player {
       }
     }
     this.camWant.copy(this.camTarget).addScaledVector(back, dist);
-    camera.position.lerp(this.camWant, Math.min(1, dt * 18));
-    if (camera.position.distanceTo(this.camWant) > 4) camera.position.copy(this.camWant);
+    // follow softly: the exact answer for a spring-less pull towards a place that moves evenly during the frame. (The usual
+    // lerp by dt * 18 trails further behind on short frames than on long ones: with uneven frames the view jerked back and
+    // forth by centimetres while walking.)
+    const was = this.camWas, k = CAM_K * dt;
+    if (!this.camOn || was.distanceTo(this.camWant) > 4 || camera.position.distanceTo(this.camWant) > 4) camera.position.copy(this.camWant);
+    else if (k > 1e-6) {
+      const left = Math.exp(-k), c = this.tC.subVectors(this.camWant, was).divideScalar(k);
+      camera.position.sub(was).add(c).multiplyScalar(left).add(this.camWant).sub(c);
+    }
+    was.copy(this.camWant);
+    this.camOn = true;
     camera.lookAt(this.camTarget);
   }
 }

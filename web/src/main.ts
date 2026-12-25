@@ -232,60 +232,63 @@ async function frames(n: number) {
 /** The interiors, while the opening still plays (its thread does not mind; done later it stuttered at the gate, owner 2026-12-22). */
 async function interiors(campus: boolean, dl: Downloads) {
   const get = (rel: string) => dl.get(rel);
-  // the 教学楼 interior: after the start, in the background (it is drawn only near the building)
-  if (campus && dl.has('assets/teach_in/scene.glb')) {
-    world.loadPart('assets/teach_in', get).then((r) => {
-      interior = r;
+  if (!campus) return;
+  // one after the other in this order; but when the player walks up to one that is not in yet, that one is next
+  const parts: { file: string; x: number; y: number; load: () => Promise<void> }[] = [
+    // the 教学楼 interior: after the start, in the background (it is drawn only near the building)
+    { file: 'teach_in', x: 52, y: 101, load: async () => {
+      const r = await world.loadPart('assets/teach_in', get);
       // polished floors reflect (terrazzo and marble in the lobby, glazed corridor tiles; matt classroom tiles)
       r.traverse((o) => {
         const m = o as THREE.Mesh;
         const k = /lbaked_tin_(floor_grey|floor_beige|marble|terrazzo)/.exec(String(m.userData?.baked ?? ''))?.[1];
         if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'marble' ? 0.6 : k === 'floor_beige' ? 0.28 : 0.45);
       });
-      // its shaders now, in the background (else the first step into the building stalls while they compile)
-      shaders(r);
-      // the classrooms' furniture, copied into every room (small; loads while the player walks over)
-      if (dl.has('assets/teach_cls/scene.glb')) {
-        world.loadRooms('assets/teach_cls', get).then((g) => { rooms = g; shaders(g); })
-          .catch((e) => console.warn('classroom furniture not loaded:', e));
-      }
-    }).catch((e) => console.warn('teaching building interior not loaded:', e))
-      // then the 餐厅 interior (after the teaching building's, so the two do not compete for the line)
-      .then(() => dl.has('assets/canteen_in/scene.glb') ? world.loadPart('assets/canteen_in', get, true) : null)
-      .then((r) => {
-        if (!r) return;
-        canteen = r;
-        r.traverse((o) => {
-          const m = o as THREE.Mesh;
-          if (m.isMesh && /lbaked_cin_floor/.test(String(m.userData?.baked ?? ''))) refl.patch(m.material as THREE.MeshBasicMaterial, 0.75);
-        });
-        shaders(r);
-      }).catch((e) => console.warn('canteen interior not loaded:', e))
-      // and the dormitories'
-      .then(() => dl.has('assets/dorm_in/scene.glb') ? world.loadDorm('assets/dorm_in', get) : null)
-      .then((r) => {
-        if (!r) return;
-        const seen = new Set<unknown>();                       // (the copies share their materials)
-        r.root.traverse((o) => {
-          const m = o as THREE.Mesh;
-          const k = /lbaked_dorm_(floor|rfloor)/.exec(String(m.userData?.baked ?? ''))?.[1];
-          if (m.isMesh && k && !seen.has(m.material)) { seen.add(m.material); refl.patch(m.material as THREE.MeshBasicMaterial, k === 'floor' ? 0.5 : 0.3); }
-        });
-        dorm = r;
-        shaders(r.root);
-      }).catch((e) => console.warn('dormitories not loaded:', e))
-      // and the 体育馆
-      .then(() => dl.has('assets/gym_in/scene.glb') ? world.loadPart('assets/gym_in', get, true) : null)
-      .then((r) => {
-        if (!r) return;
-        r.traverse((o) => {
-          const m = o as THREE.Mesh;
-          const k = /lbaked_gym_(wood|green|tile)/.exec(String(m.userData?.baked ?? ''))?.[1];
-          if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'wood' ? 0.45 : k === 'tile' ? 0.6 : 0.18);
-        });
-        gym = r;
-        shaders(r);
-      }).catch((e) => console.warn('gym interior not loaded:', e));
+      // its shaders first, then it is shown (drawn before they were ready it held up the walk past the building for up to 0.3 s)
+      await shaders(r);
+      interior = r;
+      // the classrooms' furniture, copied into every room (small)
+      if (dl.has('assets/teach_cls/scene.glb')) { const c = await world.loadRooms('assets/teach_cls', get); await shaders(c); rooms = c; }
+    } },
+    { file: 'canteen_in', x: -138, y: 75, load: async () => {
+      const r = await world.loadPart('assets/canteen_in', get, true);
+      r.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && /lbaked_cin_floor/.test(String(m.userData?.baked ?? ''))) refl.patch(m.material as THREE.MeshBasicMaterial, 0.75);
+      });
+      await shaders(r);
+      canteen = r;
+    } },
+    { file: 'dorm_in', x: -75, y: 9, load: async () => {
+      const r = await world.loadDorm('assets/dorm_in', get);
+      const seen = new Set<unknown>();                       // (the copies share their materials)
+      r.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const k = /lbaked_dorm_(floor|rfloor)/.exec(String(m.userData?.baked ?? ''))?.[1];
+        if (m.isMesh && k && !seen.has(m.material)) { seen.add(m.material); refl.patch(m.material as THREE.MeshBasicMaterial, k === 'floor' ? 0.5 : 0.3); }
+      });
+      await shaders(r.root);
+      dorm = r;
+      world.dormIn = true;
+    } },
+    { file: 'gym_in', x: 30, y: 243, load: async () => {
+      const r = await world.loadPart('assets/gym_in', get, true);
+      r.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const k = /lbaked_gym_(wood|green|tile)/.exec(String(m.userData?.baked ?? ''))?.[1];
+        if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'wood' ? 0.45 : k === 'tile' ? 0.6 : 0.18);
+      });
+      await shaders(r);
+      gym = r;
+      world.gymIn = true;                                    // (its floor is there now: the street doors open)
+    } },
+  ].filter((p) => dl.has(`assets/${p.file}/scene.glb`));
+  while (parts.length) {
+    const far = (p: { x: number; y: number }) => Math.hypot(player.pos.x - p.x, -player.pos.z - p.y);
+    const near = parts.reduce((a, b) => far(b) < far(a) ? b : a);
+    const p = far(near) < 85 && player.pos.z < -30 ? near : parts[0];          // (at the gate: in the order above)
+    parts.splice(parts.indexOf(p), 1);
+    await p.load().catch((e) => console.warn(`${p.file} not loaded:`, e));
   }
 }
 /**
@@ -311,7 +314,16 @@ async function shaders(part: THREE.Object3D) {
     renderer.setRenderTarget(was);
   }
   await Promise.all(all);
+  // and asked once for what they take in: that waits for the graphics driver, up to 60 ms each, and three.js does it when a program
+  // is first drawn with (the hitch at the 和平门路 passage or by the library)
+  for (const p of (renderer.info.programs ?? []) as unknown as { isReady(): boolean; getUniforms(): unknown; getAttributes(): unknown }[]) {
+    if (asked.has(p) || !p.isReady()) continue;
+    asked.add(p);
+    p.getUniforms(); p.getAttributes();
+    await breathe();
+  }
 }
+const asked = new WeakSet<object>();
 let ready = false;
 let grass: Grass | null = null;
 let crowd: Crowd | null = null;
@@ -506,7 +518,9 @@ addEventListener('keydown', (e) => {
   }
 });
 
-const clock = new THREE.Clock();
+// Time between frames from the browser's frame stamps (when the screen refreshes), not from when this code happens to run: that
+// wandered by several ms either way, and one walked a little faster, a little slower, every frame (owner 2026-12-24: 一顿一顿).
+let stamp = -1, playTime = 0;
 // phones in the minigames: a landscape phone (about 2.2 : 1) at the usual 70° tall view sees ~115° across,
 // so the court looks far away; there the view is narrowed to ~82° across (as on a normal screen)
 const baseFov = camera.fov;
@@ -541,11 +555,13 @@ function stepDown() {
   }
 }
 let fpsAcc = 0, fpsN = 0;
-renderer.setAnimationLoop(() => {
-  const raw = clock.getDelta();
+renderer.setAnimationLoop((now: number) => {
+  const raw = stamp < 0 ? 0 : Math.max(0, now - stamp) / 1000;
+  stamp = now;
+  playTime += raw;
   const dt = Math.min(raw, 0.1);
   if (!ready || intro.covers) return;                    // (behind the opening nobody sees it)
-  frameDrawn();
+  frameDrawn(input.enabled);
   perf.begin();
   adaptive?.update(raw, input.enabled);
   if (watch && quality.autoTier !== 'low' &&
@@ -564,7 +580,7 @@ renderer.setAnimationLoop(() => {
       gameFov();
       world.update(dt);
       crowd?.update(dt, camera, mini.playerPos, false);
-      grass?.update(clock.elapsedTime, camera.position, mini.playerPos);
+      grass?.update(playTime, camera.position, mini.playerPos);
       minimap.update(mini.playerPos, player.yaw);
       updateInterior(dt, mini.playerPos);
       renderer.render(world.scene, camera);
@@ -613,6 +629,7 @@ renderer.setAnimationLoop(() => {
 
   const door = input.enabled && !player.seat ? world.doorNear(player.pos, player.yaw) : null;
   const seat = input.enabled && !door && !game && !player.seat ? world.seatNear(player.pos) : null;
+  const wait = input.enabled && !door && !seat && !game && !player.seat ? world.waiting(player.pos) : null;
   const prompt = $('prompt');
   const unlocked = input.enabled && !isTouch && !document.pointerLockElement;
   if (game) {
@@ -629,14 +646,16 @@ renderer.setAnimationLoop(() => {
   } else if (seat) {
     prompt.textContent = isTouch ? (seat.piano ? '点“弹琴”按钮坐下弹钢琴' : '点“坐下”按钮') : (seat.piano ? '按 E 坐下弹钢琴' : '按 E 坐下');
     $('btn-use').textContent = seat.piano ? '弹琴' : '坐下';
+  } else if (wait) {
+    prompt.textContent = `${wait}：里面还在布置，请稍等一下`;
   } else if (unlocked && !piano.active) {
     prompt.textContent = '点击画面继续';
   }
   const sitting = !!player.seat && input.enabled && !piano.active;     // (the piano has its own 起身)
-  prompt.classList.toggle('hidden', !door && !(unlocked && !piano.active) && !game && !seat && !sitting);
+  prompt.classList.toggle('hidden', !door && !(unlocked && !piano.active) && !game && !seat && !sitting && !wait);
   $('btn-use').classList.toggle('hidden', !door && !game && !seat && !sitting);
 
-  grass?.update(clock.elapsedTime, camera.position, player.pos);
+  grass?.update(playTime, camera.position, player.pos);
   minimap.update(player.pos, player.yaw);
   if (player.onGround) groundY = player.pos.y;
   // (in the gym the mirror stays at the court, also for one up in the stands)

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildAvatar, disposeAvatar, type Avatar } from '../avatar';
+import { buildAvatar, disposeAvatar, fuse, type Avatar } from '../avatar';
 import { gait, newJoints, strideRate, type Joints } from '../gait';
 import type { Frame } from '../input';
 import type { Player } from '../player';
@@ -65,7 +65,7 @@ export class Hoops {
     this.ball = crowd.ball;
     this.ball.visible = true;
     const npc = crowd.figs.find((f) => f.p.fixed === 'ball' && f.p.slot === 1)!.p;
-    const a = buildAvatar({ gender: npc.gender, hair: npc.hair, hairColor: npc.hairColor }, true);
+    const a = fuse(buildAvatar({ gender: npc.gender, hair: npc.hair, hairColor: npc.hairColor }, true));
     scene.add(a.group);
     const body = (av: Avatar): Body => ({ a: av, pos: new THREE.Vector3(), yaw: 0, phase: 0, idle: 0, jump: 0, vy: 0, speed: 0, J: newJoints() });
     this.me = body(player.avatar);
