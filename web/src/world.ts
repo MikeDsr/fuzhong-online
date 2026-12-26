@@ -157,6 +157,37 @@ function treeFor(g: THREE.BufferGeometry): Promise<MeshBVH> {
   });
 }
 
+/**
+ * Outdoors the deepest shade is never black: under the cedars and behind the notice boards the bake came out as (0, 0, 0), where outside
+ * some light always comes in from the sky. A little is added there, fading out as the baked light grows (a root of squares; sunny places
+ * stay as baked).
+ */
+function shade(m: THREE.MeshBasicMaterial) {
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('reflectedLight.indirectDiffuse += lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI;', `vec3 baked = lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI;
+		reflectedLight.indirectDiffuse += sqrt( baked * baked + vec3( 0.036, 0.05, 0.062 ) );`)
+      .replace('#include <opaque_fragment>', `#ifndef USE_LIGHTMAP
+	outgoingLight = sqrt( outgoingLight * outgoingLight + vec3( 0.00035, 0.0004, 0.00048 ) );
+#endif
+#include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'outdoor_shade';
+}
+
+/** The white globes of the 五彩广场 lamps: those under the trees came out of the bake nearly black. At least as light as white is in the shade. */
+function globes(mesh: THREE.Mesh) {
+  const p = mesh.geometry.attributes.position, c = mesh.geometry.attributes.color, v = new THREE.Vector3(), LEAST = 0.034;
+  if (!c || !mesh.name.startsWith('vbaked_static')) return;
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld);
+    if (v.y < 3.45 || v.y > 3.92 || v.z > -30 || v.z < -72 || Math.min(Math.abs(v.x - 41.25), Math.abs(v.x - 56.9)) > 0.35) continue;
+    if (Math.min(...[31, 43, 55, 71].map((z) => Math.abs(v.z + z))) > 0.35) continue;
+    const up = Math.max(c.getX(i), c.getY(i), c.getZ(i));
+    if (up < LEAST) c.setXYZ(i, LEAST * 0.94, LEAST, LEAST * 1.05);
+  }
+}
+
 export class World {
   scene = new THREE.Scene();
   colliders: Collider[] = [];
@@ -240,6 +271,7 @@ export class World {
       new THREE.Vector3(-159.0, 8.606, -81), new THREE.Vector3(-142.6, 9.7, -70.5))) : null;
     this.staticCollider = this.mergeCollider(staticGeos);
     this.colliders.push({ mesh: this.staticCollider, static: true });
+    if (dir.endsWith('/campus')) this.plugSideDoor();
     if (terrace) this.colliders.push({ mesh: this.mergeCollider([terrace]), furniture: true });
     await this.addDoors(doorObjs);
     if (dir.endsWith('/campus')) this.canteenLetters(root);
@@ -583,6 +615,7 @@ export class World {
   private async prepare(root: THREE.Object3D, meta: any, dir: string, get: (rel: string) => Promise<ArrayBuffer>) {
     const s = Number(meta.hdrScale ?? 8);
     const hdr = new THREE.Color(s, s, s);
+    const outside = dir.endsWith('/campus') || dir === 'campus';
     // ground with a repeating detail texture: light map baked without albedo, on the 2nd UV set
     // (one per group of objects: bake.json lightMaps = { object name: file }; older bakes: lightMap)
     const lmFiles: Record<string, string> = meta.lightMaps ?? (meta.lightMap ? { lbaked_light: meta.lightMap } : {});
@@ -617,6 +650,7 @@ export class World {
       if (name.startsWith('tbaked_')) {
         // baked radiance / hdrScale, sRGB-encoded -> scale back up, renderer applies AgX
         mesh.material = new THREE.MeshBasicMaterial({ map: src.map, color: hdr, fog: true });
+        if (outside) shade(mesh.material as THREE.MeshBasicMaterial);
       } else if (name.startsWith('lbaked_') && lightMapFor(mesh)) {
         const lightMap = lightMapFor(mesh);
         // sharp tiled paving/grass/asphalt x baked light (stored / hdrScale; three divides by pi)
@@ -625,8 +659,10 @@ export class World {
         mesh.material = new THREE.MeshBasicMaterial({
           map, lightMap, lightMapIntensity: s * Math.PI, fog: true,
         });
+        if (outside) shade(mesh.material as THREE.MeshBasicMaterial);
       } else if (name.startsWith('vbaked')) {
         mesh.material = new THREE.MeshBasicMaterial({ vertexColors: true, color: hdr, fog: true });
+        if (outside) { shade(mesh.material as THREE.MeshBasicMaterial); globes(mesh); }
       } else if (name.startsWith('led_')) {
         // 教学楼 interior: the atrium's LED screen and the class signs, glowing (not lit by anything)
         const map = src.map ?? src.emissiveMap;
@@ -903,16 +939,46 @@ export class World {
     return true;
   }
 
-  /** The dormitories' street doors stay shut until their inside is there (behind them is an empty shell without floors). */
+  /** The buildings' street doors stay shut until their inside is there (behind them is an empty shell without floors: one fell under the 教学楼). */
   dormIn = false;
-  gymIn = false;                             // (the gym's likewise)
-  private opens(d: Door) { return d.label !== '寝室门' && (this.dormIn || !d.obj.name.startsWith('door_dorm')) &&
-    (this.gymIn || !d.obj.name.startsWith('door_gym')); }
+  gymIn = false;
+  teachIn = false;
+  canteenIn = false;
+  /** Insides that could not be downloaded, also after trying again (main.ts interiors: 'teach_in' ...). */
+  failed = new Set<string>();
+  /** The part a street door waits for; null: it opens. */
+  private waitsFor(d: Door) {
+    const n = d.obj.name;
+    return !this.teachIn && n.startsWith('door_teach') ? 'teach_in' : !this.canteenIn && n.startsWith('door_canteen') ? 'canteen_in'
+      : !this.dormIn && n.startsWith('door_dorm') ? 'dorm_in' : !this.gymIn && n.startsWith('door_gym') ? 'gym_in' : null;
+  }
+  private opens(d: Door) { return d.label !== '寝室门' && !this.waitsFor(d); }
 
-  /** A door by p that stays shut because its inside is still being unpacked: its name (main.ts says so; owner 2026-12-24: 有些门打不开). */
+  /**
+   * The 教学楼's small side door (teach_old.EDOOR_Y): its leaf comes with the inside, until then the doorway was an open hole into
+   * the shell. An unseen wall stands in it so long.
+   */
+  private sideDoor: Collider | null = null;
+  private plugSideDoor() {
+    const g = new THREE.BoxGeometry(0.3, 2.3, 1.4).toNonIndexed().translate(12.85, 2.6, -102.45);
+    (g as any).boundsTree = new MeshBVH(g);
+    const m = new THREE.Mesh(g);
+    m.visible = false;
+    this.colliders.push(this.sideDoor = { mesh: m });
+  }
+  /** The 教学楼's inside is there: its doors open, the side door has its own leaf. */
+  teachReady() {
+    this.teachIn = true;
+    if (this.sideDoor) this.sideDoor.off = true;
+  }
+
+  /** A door by p that stays shut because its inside is not there yet: what to say (main.ts shows it; owner 2026-12-24: 有些门打不开). */
   waiting(p: THREE.Vector3, radius = 2.4) {
-    if (this.dormIn && this.gymIn) return null;
-    return this.doors.find((d) => d.label !== '寝室门' && !this.opens(d) && d.center.distanceTo(p) < radius)?.label ?? null;
+    if (this.dormIn && this.gymIn && this.teachIn && this.canteenIn) return null;
+    const d = this.doors.find((d) => d.label !== '寝室门' && !this.opens(d) && d.center.distanceTo(p) < radius);
+    const side = !d && !this.teachIn && Math.hypot(p.x - 12.7, p.y - 1.5, p.z + 102.45) < radius;
+    if (!d && !side) return null;
+    return `${d?.label ?? '小门'}：${this.failed.has(d ? this.waitsFor(d)! : 'teach_in') ? '里面没有下载成功，请刷新页面再进' : '里面还在布置，请稍等一下'}`;
   }
 
   /** facing: the dormitory's doors stand close together on both sides of a narrow corridor: there the one looked at. */

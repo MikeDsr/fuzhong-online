@@ -77,7 +77,17 @@ export class Downloads {
     try { return await this.load(rel); } finally { const next = this.queue.shift(); if (next) next(); else this.room++; }
   }
 
+  /** The insides, which come while one already plays, are tried again (5 times, over a minute) before they are given up. */
   private async load(rel: string): Promise<ArrayBuffer> {
+    for (let n = 0; ; n++) {
+      try { return await this.once(rel); } catch (e) {
+        if (n >= 5 || !(rel in (this.manifest.later ?? {}))) throw e;
+        await new Promise((r) => setTimeout(r, Math.min(30, 2 * 2 ** n) * 1000));
+      }
+    }
+  }
+
+  private async once(rel: string): Promise<ArrayBuffer> {
     const res = await fetch(this.url(rel), { priority: 'low' });
     if (!res.ok || !res.body) throw new Error(`${rel}: HTTP ${res.status}`);
     const reader = res.body.getReader();

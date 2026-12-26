@@ -40,7 +40,8 @@ export function tierCfg(t: Tier): TierCfg {
   // phones: sharp (up to 2 x; the screens are small and dense), never below 1.25 x. No log depth buffer:
   // writing depth per pixel stops phone GPUs from skipping hidden pixels; with the near plane at 0.25 m the
   // screenshots match 高 except a few edge pixels (tools/views.py, distant window frames)
-  return { tier: t, maxRatio: 2, minRatio: 1.25, grass: 2, adaptive: true, lowScene: true, skyCube: 512, logDepth: false, pack: true, lodPx: 1.1, near: 0.25 };
+  // (a computer at 低 has a weak chip and a big screen: it may go as low as 中 does)
+  return { tier: t, maxRatio: isTouch ? 2 : 1.5, minRatio: isTouch ? 1.25 : 0.85, grass: 2, adaptive: true, lowScene: true, skyCube: 512, logDepth: false, pack: true, lodPx: 1.1, near: 0.25 };
 }
 
 /** The graphics chip's name, read from a throwaway context before the game's renderer is made. */
@@ -79,6 +80,8 @@ export function detectTier(gpu: string): Tier {
   if (phone) return 'low';
   if (/swiftshader|llvmpipe|software|microsoft basic/.test(g)) return 'low';        // no real graphics chip
   let t: Tier = strongGpu(g) ? 'high' : 'mid';                                       // unknown / in between: 中
+  // the weakest built-in chips: measured on a Radeon 610M 2026-12-26 中 ran at 31-47 frames, 低 at 47-93 (Intel HD / UHD are of the same class: a guess)
+  if (/radeon(?:\(tm\))?\s*(610m|r[2-7]\b)|intel(?:\(r\))?\s*u?hd graphics/.test(g)) return 'low';
   if (t === 'mid' && isTouch && !/nvidia|geforce|radeon|intel|iris|uhd|apple|vega|arc/.test(g)) t = 'low';
   const mem = (navigator as any).deviceMemory as number | undefined;                // Chrome: GB of RAM, rounded
   if (mem !== undefined && mem <= 4) t = t === 'high' ? 'mid' : 'low';
@@ -155,6 +158,7 @@ export class TierWatch {
  * 40 fps for 4 s) draw at a lower resolution, one step at a time down to the tier's floor. It never goes
  * back up: each change of resolution is itself a hitch, and going up and down was felt as stutter.
  */
+const SCALE = 'fz-scale-v1';                     // (forgotten after 14 days: drivers and browsers get better)
 export class Adaptive {
   private acc = 0;
   private n = 0;
@@ -162,8 +166,15 @@ export class Adaptive {
   private wait = 6;                // seconds before measuring (loading, shader compiles, first paths)
   private readonly step: number;
 
-  constructor(private renderer: THREE.WebGLRenderer, readonly max: number, readonly min: number) {
+  constructor(private renderer: THREE.WebGLRenderer, readonly max: number, readonly min: number, private who: string) {
     this.step = Math.max(0.1, (max - min) / 3);
+    // where it ended up last time on this chip: it starts there, for a change in the middle of the game is a hitch (up to 1 s on a Radeon 610M)
+    try {
+      const s = JSON.parse(localStorage.getItem(SCALE) ?? 'null');
+      if (s?.who === who && s.ratio >= min && s.ratio < max && innerWidth * innerHeight >= s.css * 0.8 && Date.now() - s.at < 14 * 864e5) {
+        renderer.setPixelRatio(s.ratio); renderer.setSize(innerWidth, innerHeight);
+      }
+    } catch { /* begins at the top */ }
   }
 
   get scale() { return this.renderer.getPixelRatio() / this.max; }
@@ -186,5 +197,6 @@ export class Adaptive {
     this.wait = 3;                 // let the new size settle before judging it
     this.renderer.setPixelRatio(Math.max(this.min, r - this.step));
     this.renderer.setSize(innerWidth, innerHeight);
+    try { localStorage.setItem(SCALE, JSON.stringify({ who: this.who, ratio: this.renderer.getPixelRatio(), css: innerWidth * innerHeight, at: Date.now() })); } catch { /* found again next time */ }
   }
 }

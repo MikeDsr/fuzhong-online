@@ -42,6 +42,8 @@ export class Minimap {
   private labels: { text: string; x: number; y: number; big: boolean; area: number }[] = [];
   private placed: [number, number, number, number][] = []; // label boxes drawn this frame
   open = false;
+  /** Drawn over both maps by a club: at(x, z) gives the place on the canvas (three.js axes), m the pixels of a metre. */
+  overlay: ((ctx: CanvasRenderingContext2D, at: (x: number, z: number) => [number, number], m: number, dpr: number, full: boolean) => void) | null = null;
 
   constructor() {
     this.mini = document.getElementById('minimap') as HTMLCanvasElement;
@@ -216,6 +218,15 @@ export class Minimap {
       const x = R + dx * c - dy * sn, y = R + dx * sn + dy * c;
       if ((x - R) ** 2 + (y - R) ** 2 < (R - 14 * dpr) ** 2) this.label(ctx, l.text, x, y, (l.big ? 12 : 11) * dpr);
     }
+    if (this.overlay) {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(R, R, R - 1, 0, Math.PI * 2); ctx.clip();
+      this.overlay(ctx, (x, z) => {
+        const dx = (this.bx(x) - this.bx(X)) * s, dy = (this.by(-z) - this.by(Y)) * s;
+        return [R + dx * c - dy * sn, R + dx * sn + dy * c];
+      }, s * PX, dpr, false);
+      ctx.restore();
+    }
     // north marker on the rim. 北 = towards the main gate (campus -Y), as people at the school say it;
     // the surveyed north is ~20 deg off that, but nobody uses it.
     const nAng = -Math.PI / 2 + rot;
@@ -234,6 +245,7 @@ export class Minimap {
     ctx.drawImage(this.base, ox, oy, this.base.width * s, this.base.height * s);
     this.placed = [];
     for (const l of this.labels) this.label(ctx, l.text, ox + this.bx(l.x) * s, oy + this.by(l.y) * s, (l.big ? 16 : 13) * dpr);
+    this.overlay?.(ctx, (x, z) => [ox + this.bx(x) * s, oy + this.by(-z) * s], s * PX, dpr, true);
     this.arrow(ctx, ox + this.bx(X) * s, oy + this.by(Y) * s, phi + Math.PI / 2, 12 * dpr);
     this.label(ctx, '北 ↑', cv.width - 34 * dpr, 24 * dpr, 16 * dpr, false);   // the gate side is up
   }

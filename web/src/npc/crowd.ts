@@ -155,6 +155,16 @@ export class Crowd {
     this.bubbles = document.getElementById('bubbles')!;
   }
 
+  /** Nobody on the campus (a club that needs it for itself; update() is not called meanwhile), and everybody back. */
+  hide(on: boolean) {
+    const all: THREE.Object3D[] = [...this.slots.values(), ...[...this.far.values()].flat(), this.shadows].map((s) => s.mesh);
+    all.push(this.ball, this.shuttle, this.pongBall, ...this.rackets, ...this.paddles);
+    if (on && !this.hidden) { this.hidden = new Map(all.map((o) => [o, o.visible])); for (const o of all) o.visible = false; }
+    if (!on && this.hidden) { for (const [o, v] of this.hidden) o.visible = v; this.hidden = null; }
+    this.bubble?.el.remove(); this.bubble = null;
+  }
+  private hidden: Map<THREE.Object3D, boolean> | null = null;
+
   /** Is the player by one of the games (to join with E)? three.js position in. */
   nearGame(pos: THREE.Vector3): 'ball' | 'shuttle' | 'pong' | null {
     const x = pos.x, y = -pos.z;

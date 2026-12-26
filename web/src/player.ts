@@ -165,51 +165,8 @@ export class Player {
       mx = (fx * f.moveY + rx * f.moveX) / n;
       mz = (fz * f.moveY + rz * f.moveX) / n;
     }
-    if (f.jump && this.onGround) { this.vel.y = JUMP_V; this.onGround = false; }
+    this.walk(dt, mx, mz, speed, f.jump, colliders);
     const all = colliders;
-    colliders = this.nearby(all, speed * dt);
-
-    // integrate in substeps with capsule-vs-BVH collision
-    const steps = Math.max(2, Math.ceil(dt / 0.01));
-    const h = dt / steps;
-    for (let i = 0; i < steps; i++) {
-      const wasGround = this.onGround;
-      this.vel.y += GRAVITY * h;
-      const before = this.tA.copy(this.pos);
-      const dx = mx * speed * h, dz = mz * speed * h;
-      this.pos.x += dx;
-      this.pos.z += dz;
-      this.pos.y += this.vel.y * h;
-      this.collide(colliders);
-      const want = Math.hypot(dx, dz);
-      if (this.onGround && want > 1e-5) {
-        const got = Math.hypot(this.pos.x - before.x, this.pos.z - before.z);
-        if (got < want * 0.5) this.stepUp(before, dx, dz, want, got, colliders);
-      }
-      const delta = this.tB.subVectors(this.pos, before);
-      const vertMove = this.vel.y * h;
-      let ground = delta.y > vertMove + Math.abs(vertMove) * 0.25 && this.vel.y <= 0;
-      if (!ground && wasGround && this.vel.y <= 0) {
-        // walking down a ramp or slope: stay on the ground instead of falling a little every step
-        // (that made the avatar slide down with its legs together). Snap down as far as a ~50 deg slope
-        // drops over this step; nothing there = a real edge, keep falling.
-        const sx = this.pos.x, sy = this.pos.y, sz = this.pos.z;
-        // (also down kerbs and stair steps up to 25 cm while walking, so the legs keep walking)
-        const sd = Math.max(0.02 + Math.max(want, Math.abs(vertMove)) * 1.2, want > 1e-5 ? 0.25 : 0);
-        const inc = 0.04;                         // small probes: a deep one would sink the capsule into it
-        for (let dropped = 0; dropped < sd && !ground; dropped += inc) {
-          const y = this.pos.y;
-          this.pos.y -= Math.min(inc, sd - dropped);
-          this.collide(colliders);
-          if (this.pos.y > y - Math.min(inc, sd - dropped) + 1e-4) ground = true;
-        }
-        if (!ground) this.pos.set(sx, sy, sz);
-      }
-      this.onGround = ground;
-      if (this.onGround) this.vel.y = 0;
-      else if (delta.y < vertMove - 1e-4 && this.vel.y > 0) this.vel.y = 0; // bumped head
-    }
-    if (this.pos.y < -20) this.pos.set(0, 2, 10);
 
     // avatar
     const a = this.avatar;
@@ -261,6 +218,54 @@ export class Player {
 
     this.updateCamera(dt, camera, solids);
   }
+  /** The body alone, one frame on: (mx, mz) the way (length 1 or 0), speed in m/s; walls, steps, gravity (also for 和平附中, which has its own view and poses). */
+  walk(dt: number, mx: number, mz: number, speed: number, jump: boolean, colliders: Collider[]) {
+    if (jump && this.onGround) { this.vel.y = JUMP_V; this.onGround = false; }
+    colliders = this.nearby(colliders, speed * dt);
+
+    // integrate in substeps with capsule-vs-BVH collision
+    const steps = Math.max(2, Math.ceil(dt / 0.01));
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      const wasGround = this.onGround;
+      this.vel.y += GRAVITY * h;
+      const before = this.tA.copy(this.pos);
+      const dx = mx * speed * h, dz = mz * speed * h;
+      this.pos.x += dx;
+      this.pos.z += dz;
+      this.pos.y += this.vel.y * h;
+      this.collide(colliders);
+      const want = Math.hypot(dx, dz);
+      if (this.onGround && want > 1e-5) {
+        const got = Math.hypot(this.pos.x - before.x, this.pos.z - before.z);
+        if (got < want * 0.5) this.stepUp(before, dx, dz, want, got, colliders);
+      }
+      const delta = this.tB.subVectors(this.pos, before);
+      const vertMove = this.vel.y * h;
+      let ground = delta.y > vertMove + Math.abs(vertMove) * 0.25 && this.vel.y <= 0;
+      if (!ground && wasGround && this.vel.y <= 0) {
+        // walking down a ramp or slope: stay on the ground instead of falling a little every step
+        // (that made the avatar slide down with its legs together). Snap down as far as a ~50 deg slope
+        // drops over this step; nothing there = a real edge, keep falling.
+        const sx = this.pos.x, sy = this.pos.y, sz = this.pos.z;
+        // (also down kerbs and stair steps up to 25 cm while walking, so the legs keep walking)
+        const sd = Math.max(0.02 + Math.max(want, Math.abs(vertMove)) * 1.2, want > 1e-5 ? 0.25 : 0);
+        const inc = 0.04;                         // small probes: a deep one would sink the capsule into it
+        for (let dropped = 0; dropped < sd && !ground; dropped += inc) {
+          const y = this.pos.y;
+          this.pos.y -= Math.min(inc, sd - dropped);
+          this.collide(colliders);
+          if (this.pos.y > y - Math.min(inc, sd - dropped) + 1e-4) ground = true;
+        }
+        if (!ground) this.pos.set(sx, sy, sz);
+      }
+      this.onGround = ground;
+      if (this.onGround) this.vel.y = 0;
+      else if (delta.y < vertMove - 1e-4 && this.vel.y > 0) this.vel.y = 0; // bumped head
+    }
+    if (this.pos.y < -20) this.pos.set(0, 2, 10);
+  }
+
   private floors: THREE.Mesh[] = [];
   private solids: THREE.Mesh[] = [];
 

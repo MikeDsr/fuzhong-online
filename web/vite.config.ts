@@ -70,6 +70,7 @@ function assetManifest(): Plugin {
       const m = json(`assets/${part}/bake.json`) ?? {};
       for (const f of new Set(Object.values((m.lightMaps ?? {}) as Record<string, string>))) addLater(`assets/${part}/${f}`);
     }
+    addLater('assets/battle/indoor.bin');            // where one can walk inside the buildings (src/battle/navbuild.ts)
     return JSON.stringify({ scene, files, scenes: sceneOf, tiers: tierFiles, later }, null, 1);
   };
   return {

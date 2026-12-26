@@ -11,7 +11,7 @@ import { loadProfile, saveProfile } from './profile';
 import { Adaptive, TIER_NAME, TierWatch, chooseTier, probeGpu, tierCfg } from './tier';
 import { FloorReflection } from './reflect';
 import { TexPacker, freeImage } from './texpack';
-import { breather, frameDrawn } from './pace';
+import { breather, frameDrawn, settle } from './pace';
 import { LOD, Lods } from './lod';
 import { LocalAccounts } from './account';
 import { Panel } from './panel';
@@ -24,6 +24,7 @@ import { Pong } from './mini/pong';
 import { Piano } from './piano';
 import { Intro } from './intro';
 import { PERF_OFF, Perf } from './perf';
+import { CLUBS, type Club, type ClubGame } from './club';
 import type { Seat } from './world';
 import type { MeetHooks } from './mini/common';
 import { EVENTS, LocalBoard, addMeet, boardEntry, eventPoints, fmt, loadGrowth, type EventKey, type MeetRecord } from './growth';
@@ -98,7 +99,8 @@ const player = new Player(world.scene, new THREE.Vector3(-1.2, 0.2, 11), 0, prof
 // keys on screen can be clicked, the keyboard plays, Space / Esc / 起身 gets up
 const piano = new Piano($('piano'));
 let skipPause = false;
-input.capture = (e, down) => piano.key(e, down);
+let clubKeys: ((e: KeyboardEvent, down: boolean) => boolean) | null = null;      // (a club's keys come first)
+input.capture = (e, down) => clubKeys?.(e, down) || piano.key(e, down);
 piano.onLeave = () => leavePiano();
 /** Nothing of the game gets in the way of playing (owner 2026-12-22): the maps, the stick and the round
  * buttons are put away (style.css body.at-piano). */
@@ -163,7 +165,7 @@ async function boot() {
   const dl = await Downloads.open((loaded, total) => {
     if (loaded < total) progress(0.9 * loaded / total, `正在下载校园 ${mb(loaded)} / ${mb(total)} MB`);
   }, quality.tier);
-  const get = (rel: string) => dl.get(rel);
+  const get = file = (rel: string) => dl.get(rel);
   await intro.first;                                    // the book's first page before the big files (at most 6 s)
   dl.startAll();
   void intro.all.then(() => dl.release());
@@ -183,7 +185,7 @@ async function boot() {
     grass = new Grass(renderer, world.scene, tier.grass);
     // NPCs: they need the walkable grid; without it (an old bake) the campus is simply empty
     if (!/[?&]npc=0/.test(location.search)) {          // (?npc=0: an empty campus, for screenshot checks)
-      try { crowd = new Crowd(world.scene, await Nav.load(get), world.lods); } catch (e) { console.warn('no NPCs:', e); }
+      try { nav = await Nav.load(get); crowd = new Crowd(world.scene, nav, world.lods); } catch (e) { console.warn('no NPCs:', e); }
     }
   } else {
     await scene;
@@ -216,7 +218,7 @@ async function boot() {
   progress(1, '欢迎回来');
   dl.pruneCache();
   if (campus) for (const rel of Object.keys(dl.manifest.later ?? {})) void dl.get(rel).catch(() => {});
-  void frames(2).then(() => interiors(campus, dl));
+  void frames(2).then(() => interiors(campus, dl)).catch((e) => console.warn('interiors:', e)).then(() => { unpacking = false; insidesIn(); });
   // the opening: bell, blackboard, the gate in chalk (skippable; once per tab)
   await intro.finish(() => { renderer.render(world.scene, camera); return renderer.domElement; });
   again();
@@ -247,6 +249,7 @@ async function interiors(campus: boolean, dl: Downloads) {
       // its shaders first, then it is shown (drawn before they were ready it held up the walk past the building for up to 0.3 s)
       await shaders(r);
       interior = r;
+      world.teachReady();                                    // (its floors are there now: the street doors open)
       // the classrooms' furniture, copied into every room (small)
       if (dl.has('assets/teach_cls/scene.glb')) { const c = await world.loadRooms('assets/teach_cls', get); await shaders(c); rooms = c; }
     } },
@@ -258,6 +261,7 @@ async function interiors(campus: boolean, dl: Downloads) {
       });
       await shaders(r);
       canteen = r;
+      world.canteenIn = true;
     } },
     { file: 'dorm_in', x: -75, y: 9, load: async () => {
       const r = await world.loadDorm('assets/dorm_in', get);
@@ -288,7 +292,7 @@ async function interiors(campus: boolean, dl: Downloads) {
     const near = parts.reduce((a, b) => far(b) < far(a) ? b : a);
     const p = far(near) < 85 && player.pos.z < -30 ? near : parts[0];          // (at the gate: in the order above)
     parts.splice(parts.indexOf(p), 1);
-    await p.load().catch((e) => console.warn(`${p.file} not loaded:`, e));
+    await p.load().catch((e) => { world.failed.add(p.file); console.warn(`${p.file} not loaded:`, e); });
   }
 }
 /**
@@ -300,7 +304,8 @@ async function shaders(part: THREE.Object3D) {
   const all: Promise<unknown>[] = [], seen = new Set<string>(), one: THREE.Object3D[] = [];
   if (part === world.scene) one.push(part);
   else part.traverse((o) => {                            // one mesh for each material, a few at a time: the game may be on already
-    const m = o as THREE.Mesh, k = m.isMesh && !Array.isArray(m.material) ? m.material.uuid + !!(m as unknown as THREE.BatchedMesh).isBatchedMesh : '';
+    const m = o as THREE.Mesh, i = o as unknown as THREE.BatchedMesh & THREE.InstancedMesh;
+    const k = (m.isMesh || (o as THREE.Points).isPoints) && !Array.isArray(m.material) ? `${m.material.uuid}${!!i.isBatchedMesh}${!!i.isInstancedMesh}${!!i.instanceColor}${layout(m.geometry)}` : '';
     if (k && !seen.has(k)) { seen.add(k); one.push(m); }
   });
   const breathe = breather();
@@ -322,11 +327,50 @@ async function shaders(part: THREE.Object3D) {
     p.getUniforms(); p.getAttributes();
     await breathe();
   }
+  if (part === world.scene) one.length = 0;
+  for (const o of one) { prime(o); await settle(renderer.getContext() as WebGL2RenderingContext); }
 }
 const asked = new WeakSet<object>();
+/** How a shape's numbers are stored: Windows' graphics driver makes a shader ready for each such way of its own. */
+const layout = (g: THREE.BufferGeometry) => Object.entries(g.attributes).map(([n, a]) => `${n}${a.itemSize}${a.normalized ? 'n' : ''}${(a as THREE.BufferAttribute).array.constructor.name}`).join();
+/**
+ * One thing really drawn, into a single pixel nobody sees: on Windows the last part of a shader's compiling waits for its first drawing
+ * (up to a second on slow computers: the hitch at the first shot of 和平附中 and at the first step into a building). Drawn as it will be:
+ * same lights and fog, once as for the screen and once as for the floor mirror.
+ */
+const PRIME = 31, primeCam = new THREE.PerspectiveCamera();
+primeCam.layers.set(PRIME);
+const primeScreen = new THREE.WebGLRenderTarget(1, 1), primeMirror = new THREE.WebGLRenderTarget(1, 1);
+primeScreen.texture.colorSpace = THREE.SRGBColorSpace;
+(primeScreen as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;       // (three.js then takes the screen's programs, tone mapping and all)
+function prime(o: THREE.Object3D) {
+  const scene = world.scene, i = o as unknown as THREE.InstancedMesh & THREE.BatchedMesh, back: (() => void)[] = [];
+  if (!i.geometry?.attributes.position) return;
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) { const q = p; q.visible = true; back.push(() => { q.visible = false; }); }
+  let top: THREE.Object3D = o;
+  while (top.parent) top = top.parent;
+  if (top !== scene) { back.forEach((f) => f()); return; }                  // (already gone again)
+  const layers = o.layers.mask, cull = o.frustumCulled, bg = scene.background, auto = scene.matrixWorldAutoUpdate, was = renderer.getRenderTarget();
+  o.layers.enable(PRIME); o.frustumCulled = false; scene.background = null; scene.matrixWorldAutoUpdate = false;
+  if (i.isInstancedMesh && !i.count) { i.count = 1; back.push(() => { i.count = 0; }); }
+  if (i.isBatchedMesh && i.perObjectFrustumCulled) { i.perObjectFrustumCulled = false; back.push(() => { i.perObjectFrustumCulled = true; }); }
+  scene.traverse((l) => { if ((l as THREE.Light).isLight) l.layers.enable(PRIME); });
+  try {
+    renderer.setRenderTarget(primeScreen); renderer.render(scene, primeCam);
+    if (tier.tier !== 'low') { renderer.setRenderTarget(primeMirror); renderer.render(scene, primeCam); }
+  } finally {
+    renderer.setRenderTarget(was);
+    o.layers.mask = layers; o.frustumCulled = cull; scene.background = bg; scene.matrixWorldAutoUpdate = auto;
+    back.forEach((f) => f());
+  }
+}
 let ready = false;
 let grass: Grass | null = null;
 let crowd: Crowd | null = null;
+let file: (rel: string) => Promise<ArrayBuffer> = async () => { throw new Error('not loaded yet'); };
+let insidesIn = () => {}, unpacking = true;
+const insides = new Promise<void>((r) => { insidesIn = r; });      // every building's inside is there
+let nav: Nav | null = null;                       // where one can walk outdoors (the NPCs, 和平附中's bots)
 let mini: Hoops | Rally | Pong | null = null;    // a minigame in progress
 let interior: THREE.Object3D | null = null;       // 教学楼 interior (assets/teach_in), loaded after the start
 let rooms: THREE.Object3D | null = null;          // its classrooms' furniture (assets/teach_cls)
@@ -403,39 +447,91 @@ function updateGym(p: THREE.Vector3) {
   return p.y < 20 && within(p, -0.2);
 }
 
+/** Under the floor of the 教学楼 (1.5 m up) or the 餐厅 (0.6 m)? Then back in front of its door. Nobody should get there any more
+ * (world.ts waitsFor, plugSideDoor); this is for whoever still does. */
+function outOfTheCellar(p: THREE.Vector3) {
+  const x = p.x, y = -p.z;
+  const door = p.y < 1.0 && x > 23.5 && x < 74.7 && y > 93 && y < 111 ? [49.1, 1.52, -90.6]
+    : p.y < 0.25 && x > -151 && x < -126.4 && y > 60 && y < 81 ? [-139.4, 0.62, -83.6] : null;
+  if (!door || !player.onGround) return;
+  p.set(door[0], door[1], door[2]);
+  player.vel.set(0, 0, 0);
+  toast('刚才掉到了地板下面，已送回门口');
+}
+
 // ---- playing / menu. The menu opens on Tab, on Esc (the browser frees the mouse; we follow it), on ≡
 // (phones) and from 选择角色 on the start card; 继续游戏, Tab, Esc or a click beside the card closes it.
 let pausedAt = 0;
-function start() {
+/** free: the mouse stays free (a club that begins with something to click on). */
+function start(free = false) {
   intro.quiet();
+  club?.pause(false);
   panel.close();
   $('start').classList.add('hidden');
   $('hud').classList.remove('hidden');
   input.enabled = true;
-  input.lock();
+  if (!free && !club?.freeMouse) input.lock();
 }
 function pause(tab?: string) {
   if (piano.active) leavePiano(false);
+  club?.pause(true);
   input.enabled = false;
   pausedAt = performance.now();
   $('hud').classList.add('hidden');
   $('start').classList.add('hidden');
-  panel.open(tab);
+  panel.open(tab ?? (club ? 'game' : undefined));      // (in a club: the page with the way out of it)
 }
 const growth = loadGrowth();
 const board = new LocalBoard();          // → a server board once there is a server
 const accounts = new LocalAccounts();    // → RemoteAccounts (same interface) once there is a server
 const panel = new Panel(profile, {
-  onEnter: start,
-  onResume: start,
+  onEnter: () => start(),
+  onResume: () => start(),
   onLook: (p) => player.setLook(p.look),
   onSettings: (p) => { player.sens = p.sens; applySettings(); },
   onView: (fp) => { player.firstPerson = fp; },
   isFirstPerson: () => player.firstPerson,
   onMeet: () => { start(); meetBegin(); },
   quality: () => ({ ...quality, gpu }),
-  meetBlocked: () => !ready ? '场景还在加载' : !crowd ? '关闭 NPC 时（?npc=0）不能参加运动会' : mini ? '正在比赛中：先结束或离开当前比赛' : '',
+  meetBlocked: () => !ready ? '场景还在加载' : !crowd ? '关闭 NPC 时（?npc=0）不能参加运动会' : club || clubStarting ? '正在参加社团活动：先离开再报名' : mini ? '正在比赛中：先结束或离开当前比赛' : '',
+  onClub: (c) => void clubBegin(c),
+  onClubLeave: () => { club?.leave(); clubEnd(); start(); },
+  onLobby: () => { club?.toLobby?.(); start(); },
+  clubOn: () => !club ? '' : club.inMatch ? 'match' : 'lobby',
+  onBoard: submitBoard,
+  clubBlocked: () => !ready ? '场景还在加载' : !crowd || !nav ? '关闭 NPC 时（?npc=0）不能参加' : clubStarting ? '正在准备，请稍等' : mini ? '正在比赛中：先结束或离开当前比赛' : '',
 }, growth, board, accounts);
+
+// ---- 社团 (src/club.ts): a game of its own on the campus; its code is only downloaded when it is started
+let club: ClubGame | null = null;
+let clubStarting = false;
+async function clubBegin(c: Club) {
+  if (club || clubStarting || mini || !crowd || !nav) return;
+  clubStarting = true;
+  start(true);
+  if (player.seat) player.stand();
+  $('prompt').classList.add('hidden'); $('btn-use').classList.add('hidden');
+  try {
+    const g = await c.start({
+      scene: world.scene, camera, renderer, world, player, input, minimap, nav, crowd, profile, tier, touch: isTouch, file, insides, shaders, breathe: breather(), toast, menu: () => pause(), photo: () => panel.photo(profile.look), scored: submitBoard,
+      keys: (f) => { clubKeys = f; input.clearKeys(); },
+      mouse: (free) => {
+        if (isTouch) return;
+        if (free) input.letGo();
+        if (!free) { if (input.enabled) input.lock(); } else if (document.pointerLockElement) { skipPause = true; document.exitPointerLock(); }
+      },
+    });
+    if (g.done) clubEnd(); else { club = g; if (!input.enabled) g.pause(true); }
+  } catch (e) {
+    console.error(e);
+    clubEnd();
+    toast(`${c.name} 没能打开，请检查网络后再试一次`);
+  }
+  clubStarting = false;
+}
+/** One's own line on the 佳贤榜, worked out anew (what counts of the last 14 days goes down by itself). */
+function submitBoard() { return board.submit(boardEntry(growth, profile.name.trim() || '无名同学', profile.look)); }
+function clubEnd() { club = null; clubKeys = null; input.clearKeys(); }
 
 // ---- 运动会 (成长 page): the three games one after another; leaving any of them drops the whole meet
 const meet = { on: false, step: 0, scores: {} as Partial<Record<EventKey, [number, number]>> };
@@ -446,7 +542,7 @@ function toast(t: string) {
   toastT = performance.now() + 3000;
 }
 function meetBegin() {
-  if (!crowd || mini) return;
+  if (!crowd || mini || club || clubStarting) return;
   meet.on = true; meet.step = 0; meet.scores = {};
   panel.clearResult();
   meetLaunch();
@@ -478,7 +574,7 @@ function meetNext(sc: [number, number]) {
   const r: MeetRecord = { at: Date.now(), name: profile.name.trim() || '无名同学', scores, pts,
     total: EVENTS.reduce((sum, e) => sum + pts[e.key], 0) };
   const best = addMeet(growth, r);
-  void board.submit(boardEntry(growth, r.name));
+  void submitBoard();
   panel.meetResult(r, best);
   // the results on the 成长 page (letting go of the mouse first opens the menu through onPause)
   if (document.pointerLockElement) document.exitPointerLock();
@@ -488,12 +584,12 @@ function meetAbort() {
   meet.on = false;
   toast('已退出运动会，本次不计成绩');
 }
-$('startbtn').addEventListener('click', start);
+$('startbtn').addEventListener('click', () => start());
 $('leave-game').addEventListener('click', () => { mini?.leave(); start(); });
 $('rolebtn').addEventListener('click', () => pause('role'));
 $('btn-menu').addEventListener('pointerdown', (e) => { e.preventDefault(); if (input.enabled) pause(); });
 input.onPause = () => {
-  if (skipPause) { skipPause = false; return; }        // (the piano let the mouse go on purpose)
+  if (skipPause) { skipPause = false; return; }        // (the piano, a club let the mouse go on purpose)
   pause();
 };
 
@@ -520,7 +616,7 @@ addEventListener('keydown', (e) => {
 
 // Time between frames from the browser's frame stamps (when the screen refreshes), not from when this code happens to run: that
 // wandered by several ms either way, and one walked a little faster, a little slower, every frame (owner 2026-12-24: 一顿一顿).
-let stamp = -1, playTime = 0;
+let stamp = -1, playTime = 0, busyAt = 0;
 // phones in the minigames: a landscape phone (about 2.2 : 1) at the usual 70° tall view sees ~115° across,
 // so the court looks far away; there the view is narrowed to ~82° across (as on a normal screen)
 const baseFov = camera.fov;
@@ -530,7 +626,7 @@ function gameFov() {
     : baseFov;
   if (Math.abs(camera.fov - want) > 0.01) { camera.fov = want; camera.updateProjectionMatrix(); }
 }
-let adaptive = tier.adaptive ? new Adaptive(renderer, renderer.getPixelRatio(), Math.min(devicePixelRatio, tier.minRatio)) : null;   // 中 / 低 only
+let adaptive = tier.adaptive ? new Adaptive(renderer, renderer.getPixelRatio(), Math.min(devicePixelRatio, tier.minRatio), `${tier.tier} ${gpu}`) : null;   // 中 / 低 only
 // 自动 and still slow (src/tier.ts TierWatch): 高 steps down to 中 on the spot; 中 at its lowest resolution
 // remembers 低 for the next start. Remembered per graphics chip (profile.autoCap); a manual 画质 is left alone.
 const watch = quality.auto && quality.tier !== 'low' ? new TierWatch() : null;
@@ -541,7 +637,7 @@ function stepDown() {
     LOD.px = tier.lodPx;
     renderer.setPixelRatio(Math.min(devicePixelRatio, tier.maxRatio));
     renderer.setSize(innerWidth, innerHeight);
-    adaptive = new Adaptive(renderer, renderer.getPixelRatio(), Math.min(devicePixelRatio, tier.minRatio));
+    adaptive = new Adaptive(renderer, renderer.getPixelRatio(), Math.min(devicePixelRatio, tier.minRatio), `${tier.tier} ${gpu}`);
     if (tier.skyCube) world.bakeSky(tier.skyCube);
     if (grass) { grass.dispose(); grass = new Grass(renderer, world.scene, tier.grass); }
     profile.autoCap = { gpu, tier: 'mid' };
@@ -555,21 +651,67 @@ function stepDown() {
   }
 }
 let fpsAcc = 0, fpsN = 0;
+function countFps(dt: number) {
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc > 0.5) {
+    const sc = adaptive && adaptive.scale < 0.99 ? ` ${Math.round(adaptive.scale * 100)}%` : '';
+    $('fps').textContent = `${Math.round(fpsN / fpsAcc)} fps · ${TIER_NAME[quality.tier]}${sc}`;
+    fpsAcc = 0; fpsN = 0;
+  }
+}
+/** The polished floor under p, if there is one. */
+function mirror(p: THREE.Vector3) {
+  // (in the gym the mirror stays at the court, also for one up in the stands)
+  const mirrorY = gym?.visible && updateGym(p) ? (gym.userData.frame.o as number[])[2] : groundY;
+  refl.update(world.scene, camera, (interior?.visible || canteen?.visible || dorm?.root.visible || gym?.visible) && indoor > 0.3 && tier.tier !== 'low' ? mirrorY : null);
+}
 renderer.setAnimationLoop((now: number) => {
+  // (the campus behind the open menu is blurred: 30 pictures a second are enough there, and a phone stays cool)
+  // (standing about while the insides still come in: 30 pictures a second do, the graphics card needs the other half for packing them)
+  const resting = unpacking && tier.tier !== 'high' && input.enabled && !club && !clubStarting && !mini && now - busyAt > 1500 && !input.moved;
+  if ((panel.isOpen || resting) && stamp >= 0 && now - stamp < 30) return;
   const raw = stamp < 0 ? 0 : Math.max(0, now - stamp) / 1000;
   stamp = now;
   playTime += raw;
   const dt = Math.min(raw, 0.1);
   if (!ready || intro.covers) return;                    // (behind the opening nobody sees it)
-  frameDrawn(input.enabled);
   perf.begin();
-  adaptive?.update(raw, input.enabled);
+  adaptive?.update(raw, input.enabled && !resting);
   if (watch && quality.autoTier !== 'low' &&
-      watch.update(raw, input.enabled, !adaptive || adaptive.atFloor)) stepDown();
+      watch.update(raw, input.enabled && !resting, !adaptive || adaptive.atFloor)) stepDown();
   const f = input.frame();
   if (!input.enabled) Object.assign(f, { moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, jump: false, use: false, toggleView: false });
+  // (whoever stands still for a moment does not feel small hitches: then the insides unpack faster, on slow computers they took minutes)
+  if (f.moveX || f.moveY || f.lookDX || f.lookDY || f.jump || mini || club) busyAt = now;
+  frameDrawn(input.enabled && !clubStarting && !club?.idle && now - busyAt < 600);
   // a minigame (basketball one-on-one, badminton, table tennis) runs the player, the camera and its own HUD
   if (toastT && performance.now() > toastT) { $('toast').classList.add('hidden'); toastT = 0; }
+  if (clubStarting) {                                    // (its waiting page covers everything: only as much as its preparations need)
+    world.update(dt);
+    renderer.render(world.scene, camera);
+    perf.end();
+    return;
+  }
+  if (club) {
+    $('prompt').classList.add('hidden'); $('btn-use').classList.add('hidden');
+    if (!club.done) club.update(dt, f);
+    if (club && !club.done) {
+      if (club.idle === 'hidden') { world.update(dt); perf.end(); return; }
+      const p = club.playerPos;
+      world.update(dt);
+      grass?.update(playTime, camera.position, p);
+      minimap.update(p, player.yaw);
+      updateInterior(dt, p);
+      if (player.onGround) groundY = p.y;
+      mirror(p);
+      renderer.render(world.scene, camera);
+      perf.end();
+      countFps(dt);
+      return;
+    }
+    clubEnd();
+    f.use = false; f.jump = false;
+  }
   if (mini) {
     $('prompt').classList.add('hidden');
     if (!mini.done) mini.update(dt, f);          // (the menu's 离开比赛 may have left it already)
@@ -613,6 +755,7 @@ renderer.setAnimationLoop((now: number) => {
   }
   world.update(dt);
   player.update(dt, f, world.colliders, camera);
+  if (!player.seat) outOfTheCellar(player.pos);
   updateInterior(dt, player.pos);
   if (crowd) {
     // NPCs are solid: push the player out of them (they step aside on their own)
@@ -636,6 +779,8 @@ renderer.setAnimationLoop((now: number) => {
     const what = game === 'ball' ? '和他单挑篮球' : game === 'pong' ? '和他打乒乓球' : '加入羽毛球';
     prompt.textContent = isTouch ? `点“加入”按钮${what}` : `按 E ${what}`;
     $('btn-use').textContent = '加入';
+  } else if (unlocked && !piano.active) {
+    prompt.textContent = '点击画面继续';                 // (first: until then the view does not follow the mouse)
   } else if (door) {
     const verb = door.target > 0.5 ? '关' : '开';
     prompt.textContent = isTouch ? `点“${verb}门”按钮` : `按 E ${verb}${door.label}`;
@@ -647,9 +792,7 @@ renderer.setAnimationLoop((now: number) => {
     prompt.textContent = isTouch ? (seat.piano ? '点“弹琴”按钮坐下弹钢琴' : '点“坐下”按钮') : (seat.piano ? '按 E 坐下弹钢琴' : '按 E 坐下');
     $('btn-use').textContent = seat.piano ? '弹琴' : '坐下';
   } else if (wait) {
-    prompt.textContent = `${wait}：里面还在布置，请稍等一下`;
-  } else if (unlocked && !piano.active) {
-    prompt.textContent = '点击画面继续';
+    prompt.textContent = wait;
   }
   const sitting = !!player.seat && input.enabled && !piano.active;     // (the piano has its own 起身)
   prompt.classList.toggle('hidden', !door && !(unlocked && !piano.active) && !game && !seat && !sitting && !wait);
@@ -658,17 +801,10 @@ renderer.setAnimationLoop((now: number) => {
   grass?.update(playTime, camera.position, player.pos);
   minimap.update(player.pos, player.yaw);
   if (player.onGround) groundY = player.pos.y;
-  // (in the gym the mirror stays at the court, also for one up in the stands)
-  const mirrorY = gym?.visible && updateGym(player.pos) ? (gym.userData.frame.o as number[])[2] : groundY;
-  refl.update(world.scene, camera, (interior?.visible || canteen?.visible || dorm?.root.visible || gym?.visible) && indoor > 0.3 && tier.tier !== 'low' ? mirrorY : null);
+  mirror(player.pos);
   renderer.render(world.scene, camera);
   perf.end();
-  fpsAcc += dt; fpsN++;
-  if (fpsAcc > 0.5) {
-    const sc = adaptive && adaptive.scale < 0.99 ? ` ${Math.round(adaptive.scale * 100)}%` : '';
-    $('fps').textContent = `${Math.round(fpsN / fpsAcc)} fps · ${TIER_NAME[quality.tier]}${sc}`;
-    fpsAcc = 0; fpsN = 0;
-  }
+  countFps(dt);
 });
 
 registerServiceWorker();
@@ -678,4 +814,6 @@ boot().catch((e) => {
 });
 
 // debug handle for automated checks in dev builds
-if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, piano, sitPiano, dorm: () => dorm };
+if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, club: () => club, clubs: CLUBS, piano, sitPiano, dorm: () => dorm,
+  // and the maker of the bots' indoor grid (src/battle/navbuild.ts says how)
+  buildIndoorNav: async () => { if (nav) await (await import('./battle/navbuild')).saveIndoorNav(world, nav); } };

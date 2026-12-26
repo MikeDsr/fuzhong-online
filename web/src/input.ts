@@ -46,6 +46,8 @@ export class Input {
     addEventListener('blur', () => this.keys.clear());
     document.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement !== canvas) return;
+      // (without raw movement a jump of a good part of the window in one event is the browser putting the hidden cursor back, not the hand)
+      if (!this.raw && Math.max(Math.abs(e.movementX), Math.abs(e.movementY)) > Math.max(500, innerWidth * 0.45)) return;
       this.lookDX += e.movementX;
       this.lookDY += e.movementY;
     });
@@ -63,6 +65,8 @@ export class Input {
   }
 
   clearKeys() { this.keys.clear(); }
+  /** Something is held or was moved since the last frame. */
+  get moved() { return this.keys.size > 0 || this.lookDX !== 0 || this.lookDY !== 0 || this.stick.id !== -1 || this.jump || this.use; }
 
   /** The walking stick on / off (off at the piano): a touch that holds it is let go. */
   setStick(on: boolean) {
@@ -70,8 +74,31 @@ export class Input {
     if (!on) this.dropStick();
   }
 
+  /** The mouse's own movement, not the hidden cursor's: on Windows that one is stopped at the window's edge before the browser has put it back
+   * in the middle, so the view stuck at some angle and would not turn on (owner). It also leaves out the system's acceleration. */
+  private raw = true;
+  private wanted = false;
   lock() {
-    if (!isTouch) this.canvas.requestPointerLock?.();
+    if (isTouch) return;
+    this.wanted = true;
+    void this.take(true);
+  }
+  /** The mouse is needed on the page: a lock still being tried is given up. */
+  letGo() { this.wanted = false; }
+  private async take(again: boolean) {
+    const ask = (o?: { unadjustedMovement: boolean }) => (this.canvas.requestPointerLock as (o?: object) => Promise<void> | undefined)?.call(this.canvas, o);
+    try {
+      if (this.raw) {
+        try { await ask({ unadjustedMovement: true }); return; } catch (e) {
+          if ((e as DOMException).name !== 'NotSupportedError') throw e;
+          this.raw = false;                              // (this system cannot)
+        }
+      }
+      await ask();
+    } catch {
+      // right after Esc the browser refuses for a second or so: once more then, or the view would not follow the mouse until a click
+      if (again) setTimeout(() => { if (this.wanted && this.enabled && !document.pointerLockElement) void this.take(false); }, 1400);
+    }
   }
 
   private setupTouch() {

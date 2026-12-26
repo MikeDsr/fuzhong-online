@@ -47,116 +47,151 @@
     </div>
   </div>
 
+  <!-- the menu (src/panel.ts, src/menu.css): every page is a piece of paper one knows from school -->
   <div id="panel" class="screen hidden">
-    <div class="card panel-card">
-      <div class="panel-head">
-        <div class="panel-title">附中<span class="en">Online</span></div>
-        <nav class="tabs">
-          <button data-tab="game" class="on">游戏</button>
-          <button data-tab="role">角色</button>
-          <button data-tab="growth">成长</button>
-          <button data-tab="board">佳贤榜</button>
-          <button data-tab="intro">游戏介绍</button>
-          <button data-tab="about">关于作者</button>
-        </nav>
-      </div>
+    <div class="desk">
+      <nav class="tabs">
+        <button data-tab="game" class="on">游戏</button>
+        <button data-tab="role">角色</button>
+        <button data-tab="growth">成长</button>
+        <button data-tab="club">社团</button>
+        <button data-tab="board">佳贤榜</button>
+        <button data-tab="intro">游戏介绍</button>
+        <button data-tab="about">关于作者</button>
+      </nav>
 
-      <section data-page="game">
-        <button id="resume" class="primary">继续游戏</button>
-        <button id="leave-game" class="linkbtn hidden">离开比赛</button>
-        <div class="row"><label>视角灵敏度</label><input id="set-sens" type="range" min="0.3" max="2.5" step="0.05" /><span id="set-sens-v" class="val"></span></div>
-        <div class="row"><label>视角</label><div class="seg" id="set-view"><button data-v="3">第三人称</button><button data-v="1">第一人称</button></div></div>
-        <div class="row"><label>帧率</label><div class="seg" id="set-fps"><button data-v="1">显示</button><button data-v="0">隐藏</button></div></div>
-        <div class="row"><label>画质</label><div class="seg" id="set-quality"><button data-v="auto">自动</button><button data-v="high">高</button><button data-v="mid">中</button><button data-v="low">低</button></div></div>
-        <p id="quality-info" class="qinfo"></p>
-        <div class="keys desktop-only">
-          <span><b>W A S D</b> 移动</span><span><b>鼠标</b> 转视角</span><span><b>Shift</b> 跑</span>
-          <span><b>空格</b> 跳</span><span><b>E</b> 开/关门</span><span><b>V</b> 切换视角</span><span><b>M</b> 地图</span>
-          <span><b>Tab / Esc</b> 菜单</span>
+      <!-- 答题卡 -->
+      <section data-page="game" class="pg omr">
+        <header><h2>附中Online <em>答题卡</em></h2><p>姓名<b id="omr-name"></b></p></header>
+        <div class="omr-l">
+          <div class="omr-no desktop-only"><span>考号</span><div id="omr-no"></div></div>
+          <div class="omr-note">
+            <h3>注意事项</h3>
+            <p class="desktop-only"><b>W A S D</b>移动 <b>鼠标</b>转视角 <b>Shift</b>跑 <b>空格</b>跳 <b>E</b>开关门 <b>V</b>切换视角 <b>M</b>地图 <b>Tab / Esc</b>菜单</p>
+            <p class="touch-only">左下摇杆移动，推到底是跑。右侧滑动转视角，右上 ≡ 打开菜单。</p>
+          </div>
         </div>
-        <p class="hint touch-only">左下摇杆移动，右侧滑动转视角，右上 ≡ 打开菜单</p>
+        <div class="omr-r">
+          <button id="resume" class="go">继续游戏</button>
+          <button id="back-lobby" class="line hidden">退出这一局，回大厅</button>
+          <button id="leave-game" class="line hidden">离开比赛</button>
+          <button id="leave-club" class="line hidden">离开社团，回校园</button>
+          <h3>选择题<small>用 2B 铅笔填涂，选完马上生效</small></h3>
+          <div class="q"><label>1. 视角</label><div class="seg" id="set-view"><button data-v="3">第三人称</button><button data-v="1">第一人称</button></div></div>
+          <div class="q"><label>2. 画质</label><div class="seg" id="set-quality"><button data-v="auto">自动</button><button data-v="high">高</button><button data-v="mid">中</button><button data-v="low">低</button></div></div>
+          <p id="quality-info" class="qinfo"></p>
+          <div class="q"><label>3. 帧率</label><div class="seg" id="set-fps"><button data-v="1">显示</button><button data-v="0">隐藏</button></div></div>
+          <h3>作图题</h3>
+          <div class="q"><label>4. 视角灵敏度</label><div class="ruler"><input id="set-sens" type="range" min="0.3" max="2.5" step="0.05" /></div><span id="set-sens-v" class="val"></span></div>
+        </div>
       </section>
 
-      <section data-page="role" class="hidden">
+      <!-- 学生卡 (after the real one, a photo from the owner 2026-12-26: green, the gate, 学生卡 in white; without the school's name and badge) -->
+      <section data-page="role" class="pg card-id hidden">
+        <div class="id-card">
+          <header><h2>附中Online</h2><b>学生卡</b></header>
+          <canvas id="role-preview"></canvas>
+          <div class="id-box"><b id="id-name"></b><span id="id-no"></span></div>
+          <i id="id-stamp"></i>
+        </div>
+        <div class="id-form">
+          <h3 id="role-title">选择角色</h3>
+          <div class="q"><label for="role-name">姓名</label><input id="role-name" type="text" maxlength="12" placeholder="给自己起个名字" autocomplete="off" /></div>
+          <div class="q"><label>性别</label><div class="seg" id="role-gender"><button data-v="m">男生</button><button data-v="f">女生</button></div></div>
+          <div class="q"><label>发型</label><div class="seg" id="role-hair"></div></div>
+          <div class="q"><label>发色</label><div class="swatches" id="role-color"></div></div>
+          <p class="note">拖动照片可以转着看，男女生校服同款。</p>
+          <button id="enter" class="go">以游客身份进入</button>
+        </div>
         <div id="acct" class="acct">
           <div id="acct-out">
-            <div class="seg acct-mode" id="acct-mode"><button data-v="login" class="on">登录</button><button data-v="register">注册</button></div>
             <form id="acct-form" autocomplete="on" onsubmit="return false">
-              <div class="row"><label for="acct-name">用户名</label><input id="acct-name" class="field" type="text" maxlength="12" autocomplete="username" placeholder="2–12 个字：汉字、字母、数字" /></div>
-              <div class="row"><label for="acct-pass">密码</label><input id="acct-pass" class="field" type="password" maxlength="32" autocomplete="current-password" placeholder="至少 6 位" /></div>
-              <div class="row hidden" id="acct-pass2-row"><label for="acct-pass2">确认密码</label><input id="acct-pass2" class="field" type="password" maxlength="32" autocomplete="new-password" placeholder="再输一遍" /></div>
-              <p id="acct-msg" class="hint left acct-msg"></p>
-              <button id="acct-go" type="submit" class="primary">登录</button>
+              <div class="seg" id="acct-mode"><button type="button" data-v="login" class="on">登录</button><button type="button" data-v="register">注册</button></div>
+              <div class="q"><label for="acct-name">用户名</label><input id="acct-name" class="field" type="text" maxlength="12" autocomplete="username" placeholder="2–12 个字：汉字、字母、数字" /></div>
+              <div class="q"><label for="acct-pass">密码</label><input id="acct-pass" class="field" type="password" maxlength="32" autocomplete="current-password" placeholder="至少 6 位" /></div>
+              <div class="q hidden" id="acct-pass2-row"><label for="acct-pass2">确认密码</label><input id="acct-pass2" class="field" type="password" maxlength="32" autocomplete="new-password" placeholder="再输一遍" /></div>
+              <button id="acct-go" type="submit" class="line">登录</button>
+              <p id="acct-msg" class="acct-msg"></p>
             </form>
-            <p id="acct-local" class="hint left small">服务器还没上线：账号暂时只存在这台电脑的浏览器里，换电脑或清空浏览器数据就没了。</p>
+            <p id="acct-local" class="note">服务器还没上线：账号暂时只存在这台电脑的浏览器里，换电脑或清空浏览器数据就没了。</p>
           </div>
-          <div id="acct-in" class="acct-in hidden">已登录：<b id="acct-me"></b><button id="acct-logout" class="linkbtn inline">退出登录</button></div>
+          <div id="acct-in" class="acct-in hidden">已登录：<b id="acct-me"></b><button id="acct-logout" class="link">退出登录</button></div>
         </div>
-        <p class="gsub" id="role-title">选择角色</p>
-        <div class="role">
-          <canvas id="role-preview"></canvas>
-          <div class="role-opts">
-            <div class="row"><label>性别</label><div class="seg" id="role-gender"><button data-v="m">男生</button><button data-v="f">女生</button></div></div>
-            <div class="row"><label>发型</label><div class="seg" id="role-hair"></div></div>
-            <div class="row"><label>发色</label><div class="swatches" id="role-color"></div></div>
-            <div class="row"><label>名字</label><input id="role-name" type="text" maxlength="12" placeholder="给自己起个名字" autocomplete="off" /></div>
-            <p class="hint">男女生校服同款。拖动人物可以转着看。</p>
-          </div>
-        </div>
-        <button id="enter" class="primary enter">以游客身份进入</button>
       </section>
 
-      <section data-page="growth" class="hidden">
-        <div class="stats">
-          <div class="stat main"><b id="g-total">0</b><span>综合分</span></div>
-          <div class="stat"><b id="g-culture">0</b><span>文化分</span><i>任务系统开发中</i></div>
-          <div class="stat"><b id="g-sports">0</b><span id="g-sports-l">体育分</span><i>运动会最好成绩</i></div>
-        </div>
+      <!-- 试卷 -->
+      <section data-page="growth" class="pg exam hidden">
+        <div class="seal"><span>密封线内不要答题</span></div>
+        <header><h2>附中Online 综合素质测评</h2><p>姓名 <u id="ex-name"></u>满分 750 分</p><div class="mark"><b id="g-total">0</b></div></header>
+        <table><tr><th>题号</th><th>一 文化</th><th>二 体育</th><th>三 社团</th><th>总分</th></tr><tr><td>满分</td><td>150</td><td>300</td><td>300</td><td>750</td></tr><tr class="got"><td>得分</td><td id="g-culture">0</td><td id="g-sports">0</td><td id="g-club">0</td><td id="g-total2">0</td></tr></table>
         <div id="meet-result" class="meet-result hidden"></div>
-        <div class="btnrow"><button id="sheet-open" class="ghost">查看我的成绩单</button></div>
-        <p class="gsub">运动会</p>
-        <p class="small">连续比完三项：篮球单挑 → 羽毛球 → 乒乓球，每项满分 10 分。中途退出不计成绩；可以反复参加，体育分取最好的一届。</p>
-        <button id="meet-start" class="primary">报名参加运动会</button>
-        <p id="meet-why" class="hint hidden"></p>
-        <ul class="rules">
-          <li><b>篮球单挑</b>攻防各 5 回合：5 + (你的得分 − 他的得分) ÷ 2，最低 0、最高 10</li>
-          <li><b>羽毛球</b>先得 7 分者胜：赢了 10 − 对手得分 × 0.5（7:6 得 7），输了 你的得分 × 0.5（6:7 得 3）</li>
-          <li><b>乒乓球</b>同羽毛球</li>
-        </ul>
-        <p class="gsub">最近成绩</p>
-        <ol id="meet-hist" class="hist"></ol>
+        <div class="ex-two">
+          <div>
+            <h3>一、文化<small>共 150 分</small></h3>
+            <p>校园任务还在开发，做好以后在这里得分。</p>
+            <h3>二、体育<small>共 300 分</small></h3>
+            <div id="sports-parts"></div>
+            <p>运动会连续比三项：篮球单挑、羽毛球、乒乓球，每项 10 分。可以反复参加，中途退出不计成绩。</p>
+            <button id="meet-start" class="go">报名参加运动会</button>
+            <p id="meet-why" class="note hidden"></p>
+          </div>
+          <div>
+            <h3>三、社团<small>共 300 分</small></h3>
+            <div id="club-parts"></div>
+            <button id="to-club" class="line">去社团</button>
+            <h3>最近几届运动会</h3>
+            <ol id="meet-hist" class="hist"></ol>
+          </div>
+        </div>
+        <details><summary>评分细则</summary>
+          <p><b>最高记录与最近积累</b>体育和社团各 300 分：最高记录占 210 分，不会掉；近 14 天的积累占 90 分，这段时间玩得越多越高，隔久了会慢慢掉，回来再玩就涨回去。</p>
+          <p><b>体育</b>最好一届运动会按 30 分折算成 210 分；近 14 天每届的得分直接相加，90 分封顶。</p>
+          <p><b>社团</b>最高记录取打得最好的一个社团；近 14 天是所有社团加起来，90 分封顶。和平附中的算法在它的大厅“玩法”里。</p>
+          <p><b>篮球单挑</b>攻防各 5 回合：5 + (你的得分 − 他的得分) ÷ 2，最低 0、最高 10。</p>
+          <p><b>羽毛球、乒乓球</b>先得 7 分者胜：赢了 10 − 对手得分 × 0.5（7:6 得 7），输了 你的得分 × 0.5（6:7 得 3）。</p>
+        </details>
+        <button id="sheet-open" class="line">查看我的成绩单</button>
       </section>
 
-      <section data-page="board" class="hidden">
-        <p class="gsub">佳贤榜 · 综合分前十</p>
-        <ol id="board-list" class="board"></ol>
-        <div class="btnrow"><button id="board-png" class="ghost">导出榜单图片</button><button id="board-csv" class="ghost">导出表格（CSV）</button></div>
-        <p class="hint left">排行榜还没有接入服务器，现在只显示本机的成绩。服务器开通后，这里会显示所有玩家的前十名。</p>
+      <!-- 宣传栏 -->
+      <section data-page="club" class="pg wall hidden"><div id="club-list"></div></section>
+
+      <!-- 光荣榜 -->
+      <section data-page="board" class="pg honour hidden"><div>
+        <h2>佳贤榜</h2><p class="hn-sub">综合分前十 · 满分 750</p>
+        <ol id="board-list"></ol>
+        <p class="hn-note">排行榜还没有接入服务器，现在只有这台设备上的成绩。服务器开通后，这里是所有玩家的前十名。</p>
+        <div class="hn-btn"><button id="board-png">导出榜单图片</button><button id="board-csv">导出表格</button></div>
+      </div></section>
+
+      <!-- 校报 -->
+      <section data-page="intro" class="pg paper hidden">
+        <header><h2>附中Online</h2><span>当前版本 v2.3.0</span><span>非商业校友同人项目，与官方无关</span></header>
+        <h3>欢迎来到十里店南街21号。</h3>
+        <div class="cols">
+          <p class="lead">《附中Online》是一个致力于还原真实西北师大附中校园场景的 3D 开放世界项目。</p>
+          <figure><i></i><figcaption>游戏里的校园</figcaption></figure>
+          <h4>v2.3.0 新增</h4>
+          <p>社团开张，第一个是“和平附中”：20 人坐纸飞机进校，用水枪比到最后。可以单排，也可以和 NPC 队友双排。佳贤榜满分改为 750。</p>
+          <h4>当前版本</h4>
+          <p>已呈现校园的室外全貌，以及教学楼、食堂、体育馆、学生公寓的室内部分(部分细节可能暂时不完全符合，敬请理解)。你可以自定义角色自由探索，和 NPC 简单互动，打篮球、羽毛球、乒乓球，参加运动会，在教学楼一楼大厅弹钢琴。榜单暂未接入服务器，只有本地数据。</p>
+          <h4>未来规划</h4>
+          <p>后续将逐步开放更多室内场景、多人联机和校园任务，也欢迎你来做自己的社团。</p>
+        </div>
       </section>
 
-      <section data-page="intro" class="hidden prose">
-        <p>欢迎来到十里店南街21号。</p>
-        <p>《附中Online》是一个致力于还原真实西北师大附中校园场景的 3D 开放世界项目。</p>
-        <p class="h">【当前版本 v2.2.1】</p>
-        <p>已完整呈现校园的室外全貌和教学楼、食堂的室内部分(部分细节可能暂时不完全符合，敬请理解)。你可以自定义角色，在熟悉的操场、林荫道和建筑间自由探索。有NPC，可以简单互动，打篮球、打羽毛球、乒乓球等。可以参加运动会打榜排名(暂未接入服务器，只有本地数据)，还可以在教学楼一楼大厅弹奏钢琴。</p>
-        <p class="h">【未来规划】</p>
-        <p>后续将逐步开放室内场景、多人联机系统，以及基于校园生活的社团玩法与任务线。</p>
-        <p class="note">本项目为非商业校友同人项目，与官方无关。</p>
-      </section>
-
-      <section data-page="about" class="hidden prose">
-        <p class="who">MikeDsr</p>
-        <p>2025届附中鸿宇班校友，2025级北航CS在读。</p>
-        <p>个人网站：<a href="https://mikedsr.top" target="_blank" rel="noopener">mikedsr.top</a></p>
+      <!-- 关于作者 -->
+      <section data-page="about" class="pg album hidden">
+        <dl><dt>作者</dt><dd>MikeDsr</dd><dt>毕业</dt><dd>2025届附中鸿宇班校友</dd><dt>当下</dt><dd>2025级北航CS在读</dd><dt>个人网站</dt><dd><a href="https://mikedsr.top" target="_blank" rel="noopener">mikedsr.top</a></dd></dl>
       </section>
     </div>
   </div>
 
   <div id="sheet" class="screen hidden">
-    <div class="card sheet-card">
+    <div class="sheet-card">
       <img id="sheet-img" alt="" />
-      <div class="sheet-btns"><button id="sheet-save" class="primary">保存图片</button><button id="sheet-close" class="linkbtn">关闭</button></div>
-      <p class="hint touch-only">也可以长按图片保存</p>
+      <div class="sheet-btns"><button id="sheet-save" class="go">保存图片</button><button id="sheet-close" class="line">关闭</button></div>
+      <p class="touch-only">也可以长按图片保存</p>
     </div>
   </div>
 

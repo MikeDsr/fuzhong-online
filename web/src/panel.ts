@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { buildAvatar, disposeAvatar, type Avatar } from './avatar';
 import { HAIRS, HAIR_COLORS, saveProfile, type Gender, type Profile } from './profile';
-import { EVENTS, SPORTS_MAX, fmt, sportsScore, totalScore, type Board, type Growth, type MeetRecord } from './growth';
+import './menu.css';
+import { BEST_MAX, DAYS, EVENTS, MEET_MAX, RECENT_MAX, clubsScore, cultureScore, fmt, sportsParts, sportsScore, totalScore, type Board, type Growth, type MeetRecord, type Parts } from './growth';
 import { boardCsv, boardPicture, download, safeName, savePng, today, transcript } from './report';
 import { TIER_NAME, type Tier } from './tier';
+import { CLUBS, clubScore, type Club } from './club';
 import { checkName, checkPassword, cleanName, type AccountService } from './account';
 
 /**
  * The menu (Tab, Esc, or ≡ on phones): 游戏 (continue + settings), 角色 (looks + name, with a turning
- * preview), 成长 (scores, 运动会 sign-up, recent meets), 佳贤榜 (top ten), 游戏介绍, 关于作者.
+ * preview), 成长 (scores, 运动会 sign-up, recent meets), 社团 (club.ts), 佳贤榜 (top ten), 游戏介绍, 关于作者.
+ * Each page is a piece of paper from school (menu.css): 答题卡, 学生卡, 试卷, 宣传栏, 光荣榜, 校报, a ruled page for 关于作者.
  * It only edits the profile and calls back; main.ts applies the changes and runs the meet.
  */
 export interface PanelHooks {
@@ -20,6 +23,12 @@ export interface PanelHooks {
   quality: () => { tier: Tier; auto: boolean; detected: Tier; autoTier: Tier; capped: boolean; gpu: string };   // the running tier
   onMeet: () => void;                   // 报名参加运动会
   meetBlocked: () => string;            // why a meet cannot start now ('' = it can)
+  onClub: (c: Club) => void;            // 社团: start one
+  onClubLeave: () => void;
+  onLobby: () => void;                  // out of its game, back to its lobby
+  clubOn: () => '' | 'lobby' | 'match'; // one is open: in its lobby / in a game
+  onBoard: () => Promise<void>;         // one's own line on the 佳贤榜, worked out anew
+  clubBlocked: () => string;            // why none can start now
   onEnter: () => void;                  // 进入校园 (as the logged-in player or as a guest)
 }
 
@@ -103,9 +112,17 @@ export class Panel {
     name.addEventListener('input', () => {
       if (this.acct.current()) return;               // a player with an account is called by the user name
       profile.name = name.value.slice(0, 12);
+      $('id-name').textContent = this.name;
       this.save();
     });
 
+    this.initClubs();
+    // (考号 on the 答题卡: made from the player's random id)
+    const no = [...growth.pid].slice(0, 8).map((c) => c.charCodeAt(0) % 10);
+    $('omr-no').innerHTML = no.map((d) => `<div><b>${d}</b>${Array.from({ length: 10 }, (_, i) => `<i class="${i === d ? 'on' : ''}">${i}</i>`).join('')}</div>`).join('');
+    $('id-no').textContent = no.join('');
+    $('to-club').addEventListener('click', () => this.show('club'));
+    $('back-lobby').addEventListener('click', () => hooks.onLobby());
     // ---- 成长
     $('meet-start').addEventListener('click', () => { if (!this.hooks.meetBlocked()) this.hooks.onMeet(); });
     $('sheet-open').addEventListener('click', () => void this.openSheet());
@@ -114,7 +131,8 @@ export class Panel {
     $('sheet-save').addEventListener('click', () => { if (this.sheet) savePng(this.sheet, `附中Online-成绩单-${safeName(this.name)}-${today()}.png`); });
     // ---- 佳贤榜
     $('board-png').addEventListener('click', async () => {
-      savePng(boardPicture(await this.board.top(10), this.growth.pid, this.board.online), `附中Online-佳贤榜-${today()}.png`);
+      await this.hooks.onBoard();
+      savePng(await boardPicture(await this.board.top(10), this.growth.pid, this.board.online, (l) => this.photo(l)), `附中Online-佳贤榜-${today()}.png`);
     });
     $('board-csv').addEventListener('click', async () => download(boardCsv(await this.board.top(10)), `附中Online-佳贤榜-${today()}.csv`));
     this.refresh();
@@ -130,6 +148,9 @@ export class Panel {
 
   open(tab?: string) {
     this.isOpen = true;
+    const on = this.hooks.clubOn();
+    $('leave-club').classList.toggle('hidden', !on); $('back-lobby').classList.toggle('hidden', on !== 'match');
+    $('omr-name').textContent = $('ex-name').textContent = this.name;
     $('panel').classList.remove('hidden');
     this.refresh();
     this.show(tab ?? this.tab);
@@ -151,6 +172,15 @@ export class Panel {
     this.preview.once();
   }
 
+  /** A photo for the 佳贤榜 and the 成绩单 (kept: it is drawn once for every look). */
+  private photos = new Map<string, string>();
+  photo(look: Profile['look']) {
+    const k = JSON.stringify(look);
+    let v = this.photos.get(k);
+    if (!v) { this.preview ??= new Preview($('role-preview') as HTMLCanvasElement); this.photos.set(k, v = this.preview.photo(look)); this.preview.setLook(this.profile); }
+    return v;
+  }
+
   private show(tab: string) {
     this.tab = tab;
     $('panel').querySelectorAll<HTMLElement>('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
@@ -164,15 +194,41 @@ export class Panel {
       this.preview?.stop();
     }
     if (tab === 'growth') this.renderGrowth();
+    if (tab === 'club') for (const f of this.clubViews) f();
     if (tab === 'board') void this.renderBoard();
   }
 
+  // ---------------------------------------------------------------- 社团 (src/club.ts)
+  private initClubs() {
+    const list = $('club-list');
+    for (const c of CLUBS) {
+      const e = document.createElement('article');
+      e.className = 'poster';
+      e.innerHTML = `<div class="ps-pic" style="background-image:url(${c.pic})"><h3>${c.name}</h3><p>${c.line}</p></div><div class="ps-text"><p>${c.about}</p><ul>${c.facts.map((t) => `<li>${t}</li>`).join('')}</ul><p class="ps-rec"></p><button class="go">进入大厅</button><p class="note ps-why"></p><small>社长 ${c.head}</small></div>`;
+      const go = e.querySelector<HTMLButtonElement>('.go')!;
+      go.addEventListener('click', () => { if (this.hooks.clubOn()) this.hooks.onResume(); else if (!this.hooks.clubBlocked()) this.hooks.onClub(c); });
+      this.clubViews.push(() => {
+        const on = this.hooks.clubOn(), why = on ? '' : this.hooks.clubBlocked();
+        go.disabled = !!why; go.textContent = on === 'match' ? '回到这一局' : on ? '回到大厅' : '进入大厅';
+        e.querySelector('.ps-why')!.textContent = why;
+        e.querySelector('.ps-rec')!.textContent = c.record();
+      });
+      list.appendChild(e);
+    }
+    list.insertAdjacentHTML('beforeend', '<article class="call"><h3>社长招募</h3><p>有自己的玩法点子？</p><p>以后会开放共创：你来做玩法，审核通过就加进游戏，你就是这个社团的社长。</p></article><article class="blank"><p>这里空着，等你的社团</p></article>');
+    $('leave-club').addEventListener('click', () => this.hooks.onClubLeave());
+  }
+  private clubViews: (() => void)[] = [];
+
   private renderGrowth() {
-    const g = this.growth;
-    $('g-total').textContent = fmt(totalScore(g));
-    $('g-culture').textContent = fmt(g.culture);
+    const g = this.growth, all = totalScore(g);
+    $('g-total').textContent = $('g-total2').textContent = fmt(all);
+    $('g-culture').textContent = fmt(cultureScore(g));
     $('g-sports').textContent = fmt(sportsScore(g));
-    $('g-sports-l').textContent = `体育分 / ${SPORTS_MAX}`;
+    $('g-club').textContent = fmt(clubsScore());
+    const lines = (p: Parts, what: string, recent: string) => [[what, p.best, BEST_MAX], [recent, p.recent, RECENT_MAX]].map(([n, v, m]) => `<div class="part"><span>${n}</span><b>${fmt(Math.round(+v * 10) / 10)}</b><small>/ ${m}</small><i><u style="width:${+v / +m * 100}%"></u></i></div>`).join('');
+    $('sports-parts').innerHTML = lines(sportsParts(g), `最好一届运动会${g.best ? `（${fmt(g.best.total)} / ${MEET_MAX}）` : ''}`, `近 ${DAYS} 天参赛积累`);
+    $('club-parts').innerHTML = lines(clubScore(), '社团最高记录', `近 ${DAYS} 天社团积累`);
     const why = this.hooks.meetBlocked();
     ($('meet-start') as HTMLButtonElement).disabled = !!why;
     $('meet-why').textContent = why;
@@ -181,16 +237,15 @@ export class Panel {
     res.classList.toggle('hidden', !this.result);
     if (this.result) {
       const { r, best } = this.result;
-      res.innerHTML = `<div class="big">本届运动会 <b>${fmt(r.total)}</b> / ${SPORTS_MAX} 分${best ? '<span class="new">新的最好成绩</span>' : ''}</div>`
-        + `<div class="chips">${this.chips(r)}</div>`;
+      res.innerHTML = `<p>本届运动会 <b>${fmt(r.total)}</b> / ${MEET_MAX} 分${best ? '<em>新的最好成绩</em>' : ''}</p><div class="chips">${this.chips(r)}</div>`;
     }
     const hist = $('meet-hist');
     hist.textContent = '';
     if (!g.meets.length) hist.innerHTML = '<li class="empty">还没有参加过运动会</li>';
-    for (const r of g.meets.slice(0, 8)) {
+    for (const r of g.meets.slice(0, 6)) {
       const li = document.createElement('li');
       if (g.best && r.at === g.best.at) li.classList.add('best');
-      li.innerHTML = `<span class="s">${fmt(r.total)}</span><span class="chips">${this.chips(r)}</span><span class="t">${when(r.at)}</span>`;
+      li.innerHTML = `<b>${fmt(r.total)}</b><span class="chips">${this.chips(r)}</span><time>${when(r.at)}</time>`;
       hist.appendChild(li);
     }
   }
@@ -202,9 +257,10 @@ export class Panel {
 
   /** 我的成绩单: drawn as a picture, shown over the menu, saved as PNG. */
   private async openSheet() {
+    await this.hooks.onBoard();
     const top = await this.board.top(10);
     const i = top.findIndex((e) => e.pid === this.growth.pid);
-    this.sheet = transcript(this.growth, this.name, i >= 0 ? i + 1 : null);
+    this.sheet = await transcript(this.growth, this.name, i >= 0 ? i + 1 : null, this.photo(this.profile.look));
     ($('sheet-img') as HTMLImageElement).src = this.sheet.toDataURL('image/png');
     ($('sheet-img') as HTMLImageElement).alt = `${this.name} 的成绩单`;
     $('sheet').classList.remove('hidden');
@@ -212,20 +268,19 @@ export class Panel {
 
   private async renderBoard() {
     const list = $('board-list');
+    await this.hooks.onBoard();
     const top = await this.board.top(10);
     list.textContent = '';
-    if (!top.length) list.innerHTML = '<li class="empty">还没有成绩。去「成长」页报名参加运动会吧</li>';
-    top.forEach((e, i) => {
-      const li = document.createElement('li');
-      if (e.pid === this.growth.pid) li.classList.add('me');
-      const n = document.createElement('span');
-      n.className = 'n';
-      n.textContent = e.name;                     // a player's own text: never as HTML
-      li.innerHTML = `<span class="r${i < 3 ? ` m${i + 1}` : ''}">${i + 1}</span>`;
+    for (let i = 0; i < 10; i++) {
+      const e = top[i], li = document.createElement('li');
+      li.className = `${i < 3 ? `p${i + 1}` : ''}${e ? '' : ' free'}${e?.pid === this.growth.pid ? ' me' : ''}`;
+      const n = document.createElement('b');
+      n.textContent = e?.name ?? '虚位以待';            // a player's own text: never as HTML
+      li.innerHTML = `<span class="no">${'一二三四五六七八九十'[i]}</span>${i < 3 ? `<i class="ph">${e?.look ? `<img src="${this.photo(e.look)}" alt="" />` : ''}</i>` : ''}`;
       li.appendChild(n);
-      li.insertAdjacentHTML('beforeend', `<span class="p">文化 ${fmt(e.culture)} · 体育 ${fmt(e.sports)}</span><span class="s">${fmt(e.total)}</span>`);
+      if (e) li.insertAdjacentHTML('beforeend', `<em>${fmt(e.total)}</em><small>文化 ${fmt(e.culture)}　体育 ${fmt(e.sports)}　社团 ${fmt(e.club)}</small>`);
       list.appendChild(li);
-    });
+    }
   }
 
   /** Mark the selected buttons to match the profile. */
@@ -305,7 +360,7 @@ export class Panel {
   private msg(t: string, kind: '' | 'err' | 'ok' = '') {
     const m = $('acct-msg');
     m.textContent = t;
-    m.className = `hint left acct-msg ${kind}`;
+    m.className = `acct-msg ${kind}`;
   }
 
   /** Show the form or "logged in as", the buttons' words, the name field. */
@@ -315,6 +370,7 @@ export class Panel {
     $('acct-in').classList.toggle('hidden', !me);
     $('acct-local').classList.toggle('hidden', this.acct.online);
     if (me) $('acct-me').textContent = me.name;
+    $('id-name').textContent = this.name; $('id-stamp').textContent = me ? '已注册' : '游客卡'; $('id-stamp').classList.toggle('in', !!me);
     const reg = this.mode === 'register';
     $('acct-pass2-row').classList.toggle('hidden', !reg);
     ($('acct-pass') as HTMLInputElement).autocomplete = reg ? 'new-password' : 'current-password';
@@ -402,7 +458,7 @@ class Preview {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
   private avatar: Avatar | null = null;
-  private spin = 0.5;
+  private spin = 0; private t = 0;
   private drag: { id: number; x: number } | null = null;
   private running = false;
   private last = 0;
@@ -423,8 +479,8 @@ class Preview {
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18 }));
     floor.position.y = 0.001;
     this.scene.add(floor);
-    this.camera.position.set(0, 1.05, -4.2);
-    this.camera.lookAt(0, 0.92, 0);
+    this.camera.position.set(0, 1.45, -2.5);
+    this.camera.lookAt(0, 1.3, 0);
     canvas.addEventListener('pointerdown', (e) => {
       this.drag = { id: e.pointerId, x: e.clientX };
       canvas.setPointerCapture(e.pointerId);
@@ -452,6 +508,25 @@ class Preview {
     this.scene.add(this.avatar.group);
   }
 
+  /** Head and shoulders in front of blue, as on a school photo. */
+  photo(look: Profile['look']) {
+    const R = this.renderer, a = buildAvatar(look, false), C = new THREE.PerspectiveCamera(20, 0.8, 0.1, 20), old = this.avatar;
+    if (old) old.group.visible = false;
+    this.scene.add(a.group);
+    C.position.set(0, 1.6, -2.15); C.lookAt(0, 1.5, 0);
+    const w = this.canvas.width, h = this.canvas.height, p = R.getPixelRatio();
+    R.setPixelRatio(1); R.setSize(320, 400, false);
+    this.scene.background = new THREE.Color('#4f8fd0');
+    R.render(this.scene, C);
+    const url = this.canvas.toDataURL('image/jpeg', 0.9);
+    this.scene.background = null;
+    this.scene.remove(a.group); disposeAvatar(a);
+    if (old) old.group.visible = true;
+    R.setSize(w, h, false); R.setPixelRatio(p);
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    return url;
+  }
+
   once() { this.renderer.render(this.scene, this.camera); }
 
   start() {
@@ -469,7 +544,7 @@ class Preview {
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
       }
-      if (!this.drag) this.spin += dt * 0.6;
+      if (!this.drag) { this.t += dt; this.spin += (0.28 * Math.sin(this.t * 0.8) - this.spin) * Math.min(1, dt * 1.5); }      // (a photo: nearly from the front)
       if (this.avatar) this.avatar.group.rotation.y = this.spin;
       this.renderer.render(this.scene, this.camera);
       requestAnimationFrame(loop);
