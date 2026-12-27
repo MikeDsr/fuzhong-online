@@ -41,6 +41,7 @@ body.at-battle #minimap-wrap span { display: none; }
 .bt-cross { left: 50%; top: 50%; width: 0; height: 0; --g: 10px; transition: opacity .1s; } .bt-cross.off { opacity: 0; }
 .bt-cross i { position: absolute; background: rgba(255,255,255,0.92); box-shadow: 0 0 2px rgba(0,0,0,0.75); }
 .bt-cross.hot i { background: #ff5a48; }
+.bt-stop { left: 0; top: 0; color: #ff5a48; font: 700 20px/1 sans-serif; text-shadow: 0 0 3px rgba(0,0,0,0.9); }
 .bt-cross .u, .bt-cross .d { width: 2px; height: 9px; left: -1px; } .bt-cross .l, .bt-cross .r { width: 9px; height: 2px; top: -1px; }
 .bt-cross .u { bottom: var(--g); } .bt-cross .d { top: var(--g); } .bt-cross .l { right: var(--g); } .bt-cross .r { left: var(--g); }
 .bt-cross .o { width: 2px; height: 2px; left: -1px; top: -1px; }

@@ -14,6 +14,7 @@ import { TexPacker, freeImage } from './texpack';
 import { breather, frameDrawn, settle } from './pace';
 import { LOD, Lods } from './lod';
 import { LocalAccounts } from './account';
+import { Annex, turnGates } from './annex';
 import { Panel } from './panel';
 import { Nav } from './npc/nav';
 import { Crowd } from './npc/crowd';
@@ -94,6 +95,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && input.enabled && !piano.active) minimap.toggle();     // (at the piano M is a note)
 });
 const player = new Player(world.scene, new THREE.Vector3(-1.2, 0.2, 11), 0, profile.look);
+world.body = player.pos;
 
 // ---- the grand piano in the rear lobby (piano.ts): sit on its bench and play; the mouse is let go so the
 // keys on screen can be clicked, the keyboard plays, Space / Esc / 起身 gets up
@@ -140,11 +142,13 @@ function paintUnseen() {
   for (const e of [$('panel'), $('hud')]) e.inert = true;
   $('hud').classList.remove('hidden');
   panel.open('role');
+  panel.unseen(true);
   let open = true;
   return () => {
     if (!open) return;                                   // (once: by then the menu may be open in earnest)
     open = false;
     panel.close();
+    panel.unseen(false);
     $('hud').classList.toggle('hidden', hud);
     for (const e of [$('panel'), $('hud')]) e.inert = false;
   };
@@ -219,8 +223,8 @@ async function boot() {
   dl.pruneCache();
   if (campus) for (const rel of Object.keys(dl.manifest.later ?? {})) void dl.get(rel).catch(() => {});
   void frames(2).then(() => interiors(campus, dl)).catch((e) => console.warn('interiors:', e)).then(() => { unpacking = false; insidesIn(); });
-  // the opening: bell, blackboard, the gate in chalk (skippable; once per tab)
-  await intro.finish(() => { renderer.render(world.scene, camera); return renderer.domElement; });
+  // the opening: bell, blackboard (3 s; skippable; once per device)
+  await intro.finish();
   again();
   // then 角色: log in, register, or go in as a guest (the start card is no longer shown)
   pause('role');
@@ -286,6 +290,28 @@ async function interiors(campus: boolean, dl: Downloads) {
       gym = r;
       world.gymIn = true;                                    // (its floor is there now: the street doors open)
     } },
+    { file: 'library_in', x: 117, y: 48, load: async () => {
+      const r = await world.loadPart('assets/library_in', get, true);
+      r.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const k = /lbaked_lib_(marble|tile|greystone|oakfloor|granite)/.exec(String(m.userData?.baked ?? ''))?.[1];
+        if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'marble' ? 0.55 : k === 'greystone' ? 0.45 : k === 'tile' ? 0.4 : 0.2, true);
+      });
+      await shaders(r);
+      library = new Annex(r, world, 'library');
+      world.libraryIn = true;
+    } },
+    { file: 'kjg_in', x: 84, y: 6, load: async () => {
+      const r = await world.loadPart('assets/kjg_in', get, true);
+      r.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const k = /lbaked_kjg_(marble|floor|terrazzo)/.exec(String(m.userData?.baked ?? ''))?.[1];
+        if (m.isMesh && k) refl.patch(m.material as THREE.MeshBasicMaterial, k === 'marble' ? 0.55 : k === 'floor' ? 0.35 : 0.22, true);
+      });
+      await shaders(r);
+      kjg = new Annex(r, world, 'kjg');
+      world.kjgIn = true;
+    } },
   ].filter((p) => dl.has(`assets/${p.file}/scene.glb`));
   while (parts.length) {
     const far = (p: { x: number; y: number }) => Math.hypot(player.pos.x - p.x, -player.pos.z - p.y);
@@ -327,7 +353,7 @@ async function shaders(part: THREE.Object3D) {
     p.getUniforms(); p.getAttributes();
     await breathe();
   }
-  if (part === world.scene) one.length = 0;
+  if (part === world.scene) { one.length = 0; primeSky(); }
   for (const o of one) { prime(o); await settle(renderer.getContext() as WebGL2RenderingContext); }
 }
 const asked = new WeakSet<object>();
@@ -364,6 +390,15 @@ function prime(o: THREE.Object3D) {
     back.forEach((f) => f());
   }
 }
+/** 中's sky as the floor mirror shows it: made at its first drawing, on the 610M the first step into a building stopped 1.3 s for it. */
+function primeSky() {
+  if (tier.tier === 'low' || !(world.scene.background as THREE.Texture | null)?.isTexture) return;
+  const was = renderer.getRenderTarget();
+  world.scene.traverse((l) => { if ((l as THREE.Light).isLight) l.layers.enable(PRIME); });      // (another count of lights is another program)
+  renderer.setRenderTarget(primeMirror);
+  renderer.render(world.scene, primeCam);
+  renderer.setRenderTarget(was);
+}
 let ready = false;
 let grass: Grass | null = null;
 let crowd: Crowd | null = null;
@@ -377,6 +412,8 @@ let rooms: THREE.Object3D | null = null;          // its classrooms' furniture (
 let canteen: THREE.Object3D | null = null;        // 餐厅 interior (assets/canteen_in)
 let dorm: Dorm | null = null;                     // 1号 / 2号学生公寓 (assets/dorm_in)
 let gym: THREE.Object3D | null = null;            // 体育馆 inside (assets/gym_in)
+let library: Annex | null = null;                 // 图书馆 inside (assets/library_in)
+let kjg: Annex | null = null;                     // 科技馆 and 小会议厅 inside (assets/kjg_in)
 const refl = new FloorReflection(renderer, 0.5);  // mirror for the interior's polished floors (not on 低)
 let groundY = 0;
 let indoor = 0;                                   // 0 outside .. 1 inside the teaching building (eased)
@@ -390,11 +427,16 @@ const BASE_EXPOSURE = renderer.toneMappingExposure;
  */
 const lightAt = new THREE.Vector3(Infinity, 0, 0);
 function updateInterior(dt: number, p: THREE.Vector3) {
-  if (!interior && !canteen && !dorm && !gym) return;
+  if (!interior && !canteen && !dorm && !gym && !library && !kjg) return;
   const jumped = !(lightAt.distanceTo(p) < 8);
   lightAt.copy(p);
   const inCanteen = updateCanteen(p), inDorm = !!dorm?.update(p), inGym = updateGym(p);
-  player.camRoom = inDorm ? dorm!.room : null;
+  const annex = [library, kjg].filter((a) => a?.update(p, camera.position))[0];
+  if (library) turnGates(world, p);
+  player.camRoom = inDorm ? dorm!.room : annex ? annex.room : null;
+  // (walking close along a wall its nearest piece was cut away at 中 / 低: there the near plane is 0.25 m, the wall 0.28; a club sees to it itself)
+  const cut = annex ? Math.min(tier.near, 0.12) : tier.near;
+  if (!club && camera.near !== cut) { camera.near = cut; camera.updateProjectionMatrix(); }
   const near = (v: THREE.Vector3) => v.x > 6 && v.x < 126 && -v.z > 80 && -v.z < 124 && v.y < 30;
   if (interior) interior.visible = near(p) || near(camera.position);
   if (rooms) {
@@ -415,8 +457,8 @@ function updateInterior(dt: number, p: THREE.Vector3) {
     (bx > 10.2 && bx < 12.7 && by > 96 && by < 100.85) ||
     (bx > 85.5 && bx < 121.7 && by > 95.1 && by < 114.7 && (p.y > 8.2 || bx < 88.5 || bx > 99)) ||
     (bx > 112.7 && bx < 121.7 && by > 86.6 && by < 114.7));
-  if (inside || inCanteen || inDorm || inGym) gain = inCanteen ? CANTEEN_GAIN : inDorm ? 2.8 : inGym ? 1.8 : 2.0;
-  indoor += ((inside || inCanteen || inDorm || inGym ? 1 : 0) - indoor) * (jumped ? 1 : Math.min(1, dt * 1.2));
+  if (inside || inCanteen || inDorm || inGym || annex) gain = annex ? annex.gain : inCanteen ? CANTEEN_GAIN : inDorm ? 2.8 : inGym ? 1.8 : 2.0;
+  indoor += ((inside || inCanteen || inDorm || inGym || annex ? 1 : 0) - indoor) * (jumped ? 1 : Math.min(1, dt * 1.2));
   renderer.toneMappingExposure = BASE_EXPOSURE * (1 + gain * indoor);
 }
 let gain = 2.0;                                   // how much brighter the view gets inside (教学楼 2.0)
@@ -663,7 +705,7 @@ function countFps(dt: number) {
 function mirror(p: THREE.Vector3) {
   // (in the gym the mirror stays at the court, also for one up in the stands)
   const mirrorY = gym?.visible && updateGym(p) ? (gym.userData.frame.o as number[])[2] : groundY;
-  refl.update(world.scene, camera, (interior?.visible || canteen?.visible || dorm?.root.visible || gym?.visible) && indoor > 0.3 && tier.tier !== 'low' ? mirrorY : null);
+  refl.update(world.scene, camera, (interior?.visible || canteen?.visible || dorm?.root.visible || gym?.visible || library?.root.visible || kjg?.root.visible) && indoor > 0.3 && tier.tier !== 'low' ? mirrorY : null);
 }
 renderer.setAnimationLoop((now: number) => {
   // (the campus behind the open menu is blurred: 30 pictures a second are enough there, and a phone stays cool)
@@ -744,7 +786,7 @@ renderer.setAnimationLoop((now: number) => {
     // E: stand up; else open the door in front; else sit on the nearest classroom chair
     if (player.seat) { if (piano.active) leavePiano(); else player.stand(); }
     else if (!world.toggleDoorsNear(player.pos, player.yaw)) {
-      const s = world.seatNear(player.pos);
+      const s = world.seatNear(player.pos, player.yaw);
       if (s?.piano) sitPiano(s);
       else if (s) player.sit(s);
     }
@@ -771,7 +813,7 @@ renderer.setAnimationLoop((now: number) => {
   }
 
   const door = input.enabled && !player.seat ? world.doorNear(player.pos, player.yaw) : null;
-  const seat = input.enabled && !door && !game && !player.seat ? world.seatNear(player.pos) : null;
+  const seat = input.enabled && !door && !game && !player.seat ? world.seatNear(player.pos, player.yaw) : null;
   const wait = input.enabled && !door && !seat && !game && !player.seat ? world.waiting(player.pos) : null;
   const prompt = $('prompt');
   const unlocked = input.enabled && !isTouch && !document.pointerLockElement;
@@ -814,6 +856,6 @@ boot().catch((e) => {
 });
 
 // debug handle for automated checks in dev builds
-if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, club: () => club, clubs: CLUBS, piano, sitPiano, dorm: () => dorm,
+if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, club: () => club, clubs: CLUBS, piano, sitPiano, dorm: () => dorm, annex: () => ({ library, kjg }), turnGates,
   // and the maker of the bots' indoor grid (src/battle/navbuild.ts says how)
   buildIndoorNav: async () => { if (nav) await (await import('./battle/navbuild')).saveIndoorNav(world, nav); } };

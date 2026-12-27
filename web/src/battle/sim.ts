@@ -1,6 +1,6 @@
 import type { Cast } from './cast';
 import type { BattleNav } from './nav';
-import { AIRDROP, AMMO, BAG, COAT, HAT, HEALS, LOOT, RULES, SPOTS, THROWS, WEAPONS, ZONE, paceAt, type AmmoKind, type HealId, type ItemKey, type Level, type ThrowId, type Weapon, type WeaponId } from './data';
+import { AIRDROP, AMMO, BAG, COAT, HAT, HEALS, LOOT, RULES, SPOTS, THROWS, WEAPONS, ZONE, AMONG, type AmmoKind, type HealId, type ItemKey, type Level, type ThrowId, type Weapon, type WeaponId } from './data';
 import type { Look } from '../profile';
 
 /**
@@ -64,7 +64,7 @@ export type Ev =
   | { t: 'drop'; crate: Crate } | { t: 'dropped'; crate: Crate }
   | { t: 'end'; team: number };
 
-export const EYE = 1.52, CROUCH = 0.52;
+export const EYE = 1.52, CROUCH = 0.38;
 const HEAD_R = 0.175;
 export const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 export const pick = <T>(l: readonly T[]) => l[Math.floor(Math.random() * l.length)];
@@ -293,7 +293,7 @@ export class Sim {
   spread(f: Fighter) {
     const g = this.gun(f);
     if (!g) return 0.03;
-    const w = WEAPONS[g.id], base = w.hip + (w.ads - w.hip) * f.ads;
+    const w = WEAPONS[g.id], base = w.hip + (w.ads - w.hip) * Math.min(1, f.ads * 1.25);     // (steady as soon as the sight is before the eye)
     return base * (1 + Math.min(1, f.speed / 6) * (f.ads > 0.5 ? 1.6 : 0.75)) * (1 - 0.22 * f.crouch) + f.bloom * (1 - 0.55 * f.ads);
   }
   /** Pulls the trigger: from the nozzle along the (unit) direction. true: a shot left. */
@@ -385,7 +385,7 @@ export class Sim {
       s.px = s.x; s.py = s.y; s.pz = s.z;
       s.vy -= s.w.drop * dt;
       const v = Math.hypot(s.vx, s.vy, s.vz), l = v * dt, dx = s.vx / v, dy = s.vy / v, dz = s.vz / v;
-      const hit = this.body(s.x, s.y, s.z, dx, dy, dz, l, s.by);
+      const hit = this.body(s.x, s.y, s.z, dx, dy, dz, l, s.by, s.w.size);
       const wall = this.cast.first(s.x, s.y, s.z, dx, dy, dz, hit ? hit.d : l);
       if (wall) {
         s.on = false; s.x = wall.x; s.y = wall.y; s.z = wall.z;
@@ -399,8 +399,8 @@ export class Sim {
         const far = s.d + hit.d, w = s.w;
         const k = Math.max(0, Math.min(1, (far - w.near) / (w.far - w.near)));
         let dmg = (w.dmg + (w.farDmg - w.dmg) * k) * (hit.part === 'head' ? w.head : hit.part === 'limb' ? w.limb : 1);
-        // (they are slow with each other: the player shall meet some; and with the player for the first minute, to find something)
-        if (by.bot) dmg *= hit.f.bot ? this.mild(by, hit.f) : this.hurt * (this.time < 120 ? 0.6 : 1);
+        // (milder with the player for the first minutes, to find something)
+        if (by.bot) dmg *= hit.f.bot ? AMONG : this.hurt * (this.time < 120 ? 0.6 : 1);
         this.emit({ t: 'splash', x, y, z, nx: -dx, ny: 0.3, nz: -dz, big: 0.8, on: 'body' });
         by.hits++;
         this.wet(hit.f, by, dmg, hit.part, x, y, z);
@@ -411,33 +411,26 @@ export class Sim {
     }
   }
 
-  /** How much the others do to each other: little at first (else half of them are gone before one has found a gun), more towards the end. */
-  private mild(a: Fighter, b: Fighter) {
-    const d = paceAt(this.time).dmg;
-    // (the one who goes with the player is worth something at their side, and is in danger there)
-    return this.friends(a) ? Math.max(d, 0.4) : this.friends(b) ? Math.max(d, 0.25) : d;
-  }
-  /** On the side of a person. */
-  private friends(f: Fighter) { return this.size > 1 && this.fighters.some((o) => !o.bot && o.team === f.team); }
-
-  /** The nearest fighter a segment meets: spheres and upright cylinders. */
-  body(x: number, y: number, z: number, dx: number, dy: number, dz: number, l: number, not: number): { f: Fighter; d: number; part: 'head' | 'body' | 'limb' } | null {
+  /** The nearest fighter a segment meets: a ball for the head, upright cylinders for the rest, where the figure is drawn (figures.ts: it leans
+   * forward when it runs, crouches or crawls). size: how thick the water is. */
+  body(x: number, y: number, z: number, dx: number, dy: number, dz: number, l: number, not: number, size = 0): { f: Fighter; d: number; part: 'head' | 'body' | 'limb' } | null {
     let best: { f: Fighter; d: number; part: 'head' | 'body' | 'limb' } | null = null;
     const side = this.fighters[not]?.team ?? -1;                              // (the own team's water does nothing: it goes past)
+    const a = dx * dx + dz * dz;
     for (const f of this.fighters) {
       if (f.id === not || f.team === side || f.state === 'out' || f.state === 'plane') continue;
       const cx = f.x - x, cy = f.y + 0.9 - y, cz = f.z - z, t = cx * dx + cy * dy + cz * dz;
       if (t < -1.2 || t > l + 1.2) continue;
-      if (cx * cx + cy * cy + cz * cz - t * t > 1.3) continue;
-      const low = f.crouch * CROUCH + (f.state === 'down' ? 0.3 : 0), top = f.y + 1.6 - low;
+      if (cx * cx + cy * cy + cz * cz - t * t > 1.5) continue;
+      const lying = f.state === 'down', low = f.crouch * CROUCH + (lying ? 0.3 : 0), top = f.y + 1.59 - low;
+      const yaw = f.speed > 5.4 ? f.body : f.yaw, lean = lying ? 0.42 : 0.05 + 0.1 * Math.max(f.crouch, Math.min(1, f.speed / 3)), fx = -Math.sin(yaw) * lean, fz = -Math.cos(yaw) * lean;
       // head
-      const hx = f.x - x, hy = top - y, hz = f.z - z, b = hx * dx + hy * dy + hz * dz, c = hx * hx + hy * hy + hz * hz - HEAD_R * HEAD_R, q = b * b - c;
+      const R = HEAD_R + size, hx = cx + fx, hy = top - y, hz = cz + fz, b = hx * dx + hy * dy + hz * dz, c = hx * hx + hy * hy + hz * hz - R * R, q = b * b - c;
       if (q > 0) { const d = Math.max(0, b - Math.sqrt(q)); if (b > 0 && d <= l && (!best || d < best.d)) best = { f, d, part: 'head' }; }
-      // trunk and legs: a cylinder, r 0.25 above the hips, 0.19 below
-      const a = dx * dx + dz * dz;
+      // trunk and legs: a cylinder, r 0.26 above the hips, 0.2 below
       if (a < 1e-6) continue;
-      for (const [r, y0, y1, part] of [[0.26, f.y + 0.84 - low, top - 0.14, 'body'], [0.2, f.y, f.y + 0.84 - low, 'limb']] as const) {
-        const bb = -(cx * dx + cz * dz), cc = cx * cx + cz * cz - r * r, D = bb * bb - a * cc;
+      for (const [r0, y0, y1, k, part] of [[0.26, f.y + 0.84 - low, top - 0.13, 0.5, 'body'], [0.2, f.y, f.y + 0.84 - low, 0, 'limb']] as const) {
+        const r = r0 + size, px = cx + fx * k, pz = cz + fz * k, bb = -(px * dx + pz * dz), cc = px * px + pz * pz - r * r, D = bb * bb - a * cc;
         if (D <= 0) continue;
         const d = Math.max(0, (-bb - Math.sqrt(D)) / a);
         if (d > l || (-bb + Math.sqrt(D)) / a < 0) continue;

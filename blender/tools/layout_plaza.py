@@ -692,8 +692,19 @@ _KR = random.Random(78)
 for _gx in range(4):
     for _gy in range(4):
         _x, _y = 105.5 + _gx * 6.0 + _KR.uniform(-1.2, 1.2), 2.0 + _gy * 5.6 + _KR.uniform(-1.0, 1.0)
-        trees.append([_KR.choice(VARS['broad'] + VARS['cedar']), round(_x, 2), round(_y, 2),
-                      round(_KR.uniform(0, 2 * math.pi), 3), round(_KR.uniform(0.85, 1.1), 3)])
+        _t = [_KR.choice(VARS['broad'] + VARS['cedar']), round(_x, 2), round(_y, 2),
+              round(_KR.uniform(0, 2 * math.pi), 3), round(_KR.uniform(0.85, 1.1), 3)]
+        if _x < 121.0:                                 # the 小会议厅 stands here now (owner 2026-12-26): only the south row stays,
+            if _gy < 3:                                # a little further from its wall
+                continue
+            _t[2] = round(_y + 3.0, 2)
+        trees.append(_t)
+
+for _t in trees:                                       # crowns kept out of the walls and windows (one sees them from inside now)
+    if _t[0].startswith('broadw') and 98.0 < _t[1] < 101.9 and 36.0 < _t[2] < 62.0:
+        _t[1], _t[4] = 98.7, round(_t[4] * 0.70, 3)       # the two right in front of the 图书馆
+    elif 121.0 < _t[1] < 124.0 and 0.0 < _t[2] < 20.0:
+        _t[1] = round(_t[1] + 0.8, 2)                     # west of the 小会议厅
 
 # a row of trees behind the display boards either side of the 主席台 (owner photo from the west side of the
 # field): own RNG, so nothing above moves. GUESS: spacing and species.

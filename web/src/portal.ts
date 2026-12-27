@@ -11,9 +11,14 @@ import { PERF_OFF } from './perf';
 export interface HallFrame { o: number[]; x: number[]; w: number; l: number; holes?: [string, number, number, number, number, number][] }
 
 const SLACK = 0.06;                      // metres a hole is taken larger on every side
-interface Hole { p: THREE.Vector3[]; n: THREE.Vector3; box: THREE.Box3 }
+interface Hole { p: THREE.Vector3[]; n: THREE.Vector3; box: THREE.Box3; part?: number }
 /** All holes of one wall face together: one large hole round them, asked first. */
 interface Wall { all: Hole; holes: Hole[]; at: number; n: number }
+/** A building with holes given as they are (图书馆, 科技馆, 小会议厅; bake.json frame.windows, blender/campus/holes.py): x0, y0, x1, y1, z0, z1, the way out
+ * nx, ny, and the part of the building whose walls they are in. `inside`: whether an eye there can see out through them alone. */
+export type Window8 = [number, number, number, number, number, number, number, number, number];
+export interface Space { inside: (x: number, y: number, z: number) => boolean; open: (part: number) => boolean }
+interface Place extends Space { walls: Wall[]; count: number }
 interface Thing { o: THREE.Object3D; box: THREE.Box3; mask: number }
 
 class Portals {
@@ -22,10 +27,12 @@ class Portals {
   private walls: Wall[] = [];
   private seen: Wall[] = [];             // the walls with a hole in view
   private f: HallFrame | null = null;
+  private places: Place[] = [];
   /** Per hole in view (and per wall, behind them) five planes, 20 numbers: the pyramid's sides and the wall itself, pointing inwards. */
   private pl = new Float64Array(0);
   private q = new THREE.Plane();
   private n = 0;
+  private most = 0;                      // holes of the building with the most of them
   private hid = false;
   private eye = new THREE.Vector3();
   private fr = new THREE.Frustum();
@@ -108,7 +115,41 @@ class Portals {
     this.rim.name = 'mirror_rim';
     this.rim.visible = false;
     this.scene?.add(this.rim);
-    this.pl = new Float64Array((this.holes.length + this.walls.length) * 20);
+    this.room(this.holes.length, this.walls.length);
+  }
+  private room(holes: number, walls: number) {
+    this.most = Math.max(this.most, holes);
+    const n = (this.most + Math.max(walls, this.pl.length / 20 - this.most)) * 20;
+    if (n > this.pl.length) this.pl = new Float64Array(n);
+  }
+
+  /** Another building whose inside is looked out of. */
+  place(windows: Window8[], s: Space) {
+    const by = new Map<string, Window8[]>();
+    for (const w of windows) {
+      const k = `${w[8]} ${w[6].toFixed(2)} ${w[7].toFixed(2)} ${(w[0] * w[6] + w[1] * w[7]).toFixed(2)}`;
+      if (!by.has(k)) by.set(k, []);
+      by.get(k)!.push(w);
+    }
+    const hole = (w: Window8, m = SLACK): Hole => {
+      const l = Math.hypot(w[2] - w[0], w[3] - w[1]), ex = (w[2] - w[0]) / l * m, ey = (w[3] - w[1]) / l * m;
+      const at = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
+      const p = [at(w[0] - ex, w[1] - ey, w[4] - m), at(w[2] + ex, w[3] + ey, w[4] - m), at(w[2] + ex, w[3] + ey, w[5] + m), at(w[0] - ex, w[1] - ey, w[5] + m)];
+      return { p, n: new THREE.Vector3(w[6], 0, -w[7]).normalize(), box: new THREE.Box3().setFromPoints(p), part: w[8] };
+    };
+    const walls = [...by.values()].map((l) => {
+      const a = [...l[0]] as Window8, ux = -a[7], uy = a[6], t = (x: number, y: number) => x * ux + y * uy, t0 = t(a[0], a[1]);
+      let lo = Infinity, hi = -Infinity;                 // (all holes of one wall lie in one plane: one rectangle round them)
+      for (const w of l) {
+        for (const v of [t(w[0], w[1]) - t0, t(w[2], w[3]) - t0]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        a[4] = Math.min(a[4], w[4]); a[5] = Math.max(a[5], w[5]);
+      }
+      const x = a[0], y = a[1], q = ux * ux + uy * uy;
+      a[0] = x + ux * lo / q; a[1] = y + uy * lo / q; a[2] = x + ux * hi / q; a[3] = y + uy * hi / q;
+      return { all: hole(a, SLACK + 0.02), holes: l.map((w) => hole(w)), at: 0, n: 0 };
+    });
+    this.places.push({ ...s, walls, count: windows.length });
+    this.room(windows.length, walls.length);
   }
 
   showAll() {
@@ -116,8 +157,10 @@ class Portals {
     this.hid = false;
   }
 
+  private place_: Place | null = null;
   private look(camera: THREE.Camera) {
     const f = this.f;
+    let walls = this.walls;
     this.on = false;
     if (this.rim) this.rim.visible = false;
     if (f && this.holes.length && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
@@ -128,17 +171,22 @@ class Portals {
       this.on = inside && this.enabled;
       if (this.rim) this.rim.visible = inside && z < 0;
     }
+    if (!this.on && this.enabled && this.places.length && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+      const e = this.eye.setFromMatrixPosition(camera.matrixWorld);
+      for (const s of this.places) if (s.inside(e.x, -e.z, e.y)) { walls = s.walls; this.on = true; this.place_ = s; break; }
+    } else this.place_ = null;
     if (!this.on) { this.showAll(); return; }
     camera.updateMatrixWorld();
     this.fr.setFromProjectionMatrix(this.pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     this.n = 0;
     this.seen.length = 0;
-    for (const w of this.walls) {
+    for (const w of walls) {
       w.at = this.n; w.n = 0;
+      if (this.place_ && !this.place_.open(w.all.part!)) continue;
       for (const h of w.holes) if (this.fr.intersectsBox(h.box) && this.pyramid(h, this.n)) { this.n++; w.n++; }
       if (w.n) this.seen.push(w);
     }
-    this.seen.forEach((w, i) => this.pyramid(w.all, this.holes.length + i));
+    this.seen.forEach((w, i) => this.pyramid(w.all, this.most + i));
     this.hid = true;
     let out = 0;
     for (const t of this.things) {
@@ -179,7 +227,7 @@ class Portals {
 
   private seesBox(b: THREE.Box3) {
     for (let i = 0; i < this.seen.length; i++) {
-      if (!this.boxIn(this.holes.length + i, b)) continue;
+      if (!this.boxIn(this.most + i, b)) continue;
       const w = this.seen[i];
       for (let k = w.at; k < w.at + w.n; k++) if (this.boxIn(k, b)) return true;
     }
@@ -189,7 +237,7 @@ class Portals {
   /** Whether something round stands in one of the pyramids (trees.ts). Only while `on`. */
   sees(x: number, y: number, z: number, r: number) {
     for (let i = 0; i < this.seen.length; i++) {
-      if (!this.ballIn(this.holes.length + i, x, y, z, r)) continue;
+      if (!this.ballIn(this.most + i, x, y, z, r)) continue;
       const w = this.seen[i];
       for (let k = w.at; k < w.at + w.n; k++) if (this.ballIn(k, x, y, z, r)) return true;
     }

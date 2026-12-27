@@ -200,7 +200,7 @@ export class Fx {
     let n = 0;
     for (const o of sim.shots) {
       if (!o.on || o.d < 0.6) continue;
-      const sp = Math.hypot(o.vx, o.vy, o.vz), l = Math.min(o.d - 0.3, o.w.pellets > 1 ? 0.7 : 1.7), far = Math.hypot(o.x - cam.x, o.y - cam.y, o.z - cam.z);
+      const sp = Math.hypot(o.vx, o.vy, o.vz), l = Math.min(o.d - 0.3, o.w.pellets > 1 ? 0.9 : Math.max(1.7, sp * 0.011)), far = Math.hypot(o.x - cam.x, o.y - cam.y, o.z - cam.z);
       d.set(o.vx / sp, o.vy / sp, o.vz / sp);
       const t = (o.w.pellets > 1 ? 0.026 : 0.034) * (1 + far * 0.022);                    // (still to be seen far off)
       this.jets.setMatrixAt(n++, m.compose(v.set(o.x - d.x * l / 2, o.y - d.y * l / 2, o.z - d.z * l / 2), q.setFromUnitVectors(Z, d), s.set(t, t, l / 2)));

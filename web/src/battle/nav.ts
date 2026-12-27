@@ -18,7 +18,7 @@ export class BattleNav {
   private g: Float32Array; private from: Int32Array; private stamp: Uint32Array; private closed: Uint32Array;
   private heap: Int32Array; private heapF: Float32Array; private gen = 0;
   /** Indoor cells per building with open floor around (for loot and for places to stand). */
-  readonly rooms: number[][] = [[], [], [], []];
+  readonly rooms: number[][] = [[], [], [], [], [], []];
   private cols = new Map<number, number[]>();
 
   static async load(nav: Nav, file: (rel: string) => Promise<ArrayBuffer>) {

@@ -517,7 +517,7 @@ def main():
         elif bid == 'kejilou':
             kejiguan.build(M, C_b, b)
             heights['kejilou_east'] = building(M, C_b, {'id': 'kejilou_east', 'polygon': kejiguan.EAST_BLOCK,
-                                                        'floors': b['floors']}, 'teach', {})
+                                                        'floors': b['floors'], 'height': kejiguan.TOP}, 'teach', kejiguan.EAST)
         elif bid == 'dorm16':
             girls_dorm.build(M, C_b, b)
         elif bid == 'xuesheng_canting':
@@ -552,13 +552,23 @@ def main():
         teach_old.east_entry(C_t, terrain.height)        # the east door's steps (built on the ground there)
     if o['interior']:
         import teach_in
+        print(f'[campus] {time.time() - t0:.0f} s: teach_in', flush=True)
         teach_in.build(M, collection('teach_in'))
         import canteen_in
+        print(f'[campus] {time.time() - t0:.0f} s: canteen_in', flush=True)
         canteen_in.build(collection('canteen_in'))
         import gym_in
+        print(f'[campus] {time.time() - t0:.0f} s: gym_in', flush=True)
         gym_in.build(collection('gym_in'), -terrain.T['drop'])
         import dorm_in
+        print(f'[campus] {time.time() - t0:.0f} s: dorm_in', flush=True)
         dorm_in.build(M, collection('dorm_in'), collection('dorm_block'))
+        import library_in
+        print(f'[campus] {time.time() - t0:.0f} s: library_in', flush=True)
+        library_in.build(collection('library_in'))
+        import kejiguan_in
+        print(f'[campus] {time.time() - t0:.0f} s: kejiguan_in', flush=True)
+        kejiguan_in.build(collection('kjg_in'))
     daylight(sun_elev=48, sun_az=-35, sun_strength=9.0, sky_strength=0.25)
     setup_cycles(samples=o['samples'], exposure=-0.4)
     tc = TRACK['centre']
@@ -622,8 +632,12 @@ def main():
     # faces in the same plane flicker in the web (z-fighting; Blender renders them fine): pull the smaller
     # of each overlapping pair out by 3 mm (owner 2026-12-17: walls, the library portal, the gate flickered)
     sys.path.insert(0, os.path.join(ROOT, 'blender', 'tools'))
+    import clear_rooms
+    print(f'[campus] {time.time() - t0:.0f} s: clear_rooms', flush=True)
+    clear_rooms.run()
     import zfight
     bpy.context.view_layer.update()          # objects placed by location (doors on their hinges, terrain moves)
+    print(f'[campus] {time.time() - t0:.0f} s: zfight', flush=True)
     zfight.separate([ob for ob in bpy.context.scene.objects
                      if ob.type == 'MESH' and not ob.name.startswith('tree_')])
     print(f'[campus] built in {time.time() - t0:.1f}s')

@@ -16,7 +16,7 @@ export interface HudHooks {
 }
 export interface HudState {
   me: Fighter; view: Fighter; sim: Sim; yaw: number; phase: 'plane' | 'air' | 'ground' | 'watch' | 'end';
-  near: Item[]; prompt: string; act: string; door: string; gap: number; cross: boolean; hot: boolean; scope: number; height: number; throwId: ThrowId | null; outside: number; mate: Fighter | null;
+  near: Item[]; prompt: string; act: string; door: string; gap: number; cross: boolean; hot: boolean; stop: [number, number] | null; scope: number; height: number; throwId: ThrowId | null; outside: number; mate: Fighter | null;
 }
 export interface Score {
   rank: number; of: number; unit: string; kills: number; dealt: number; acc: number; heads: number; time: number; by: string; best: boolean;
@@ -57,6 +57,7 @@ export class Hud {
     D('feed', 'bt-feed');
     D('timer', 'bt-timer');
     const cr = D('cross', 'bt-cross'); for (const s of ['u', 'd', 'l', 'r', 'o']) el(s, cr, 'i');
+    D('stop', 'bt-stop hidden').textContent = '×';
     D('hit', 'bt-hit').innerHTML = '<i></i><i></i><i></i><i></i>';
     D('banner', 'bt-banner'); D('note', 'bt-note'); D('prompt', 'bt-prompt');
     D('alt', 'bt-alt');
@@ -160,6 +161,7 @@ export class Hud {
     this.css(E.strip, 'transform', `translate3d(${(-(deg + 180) * 4).toFixed(1)}px,0,0)`);
     this.txt(E.deg, String(Math.round(deg) % 360));
     this.css(E.cross, '--g', `${Math.round(s.gap)}px`); this.on(E.cross, 'off', !s.cross); this.on(E.cross, 'hot', s.hot); this.on(E.cross, 'round', !!f.guns[f.cur] && WEAPONS[f.guns[f.cur]!.id].pellets > 1);
+    this.on(E.stop, 'hidden', !s.stop); if (s.stop) this.css(E.stop, 'transform', `translate(-50%,-50%) translate(${s.stop[0].toFixed(0)}px,${s.stop[1].toFixed(0)}px)`);
     if (this.hitT > 0 && (this.hitT -= dt) <= 0) E.hit.className = 'bt-hit';
     this.wetA = Math.max(0, this.wetA - dt * 0.42);
     this.css(E.wet, 'opacity', (this.wetA * 0.9).toFixed(2));

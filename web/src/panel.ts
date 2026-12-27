@@ -165,6 +165,9 @@ export class Panel {
     this.preview?.stop();
   }
 
+  /** Opened behind the loading page: the figure is drawn four times a second only, the rest of the time goes to the loading. */
+  unseen(v: boolean) { if (this.preview) this.preview.rare = v; }
+
   /** The figure's little renderer, made ready behind the opening (it held the first moment at the gate up). */
   warm() {
     this.preview ??= new Preview($('role-preview') as HTMLCanvasElement);
@@ -529,12 +532,15 @@ class Preview {
 
   once() { this.renderer.render(this.scene, this.camera); }
 
+  rare = false;
   start() {
     if (this.running) return;
     this.running = true;
     this.last = performance.now();
+    let n = 0;
     const loop = (t: number) => {
       if (!this.running) return;
+      if (this.rare && n++ > 3 && t - this.last < 250) { requestAnimationFrame(loop); return; }
       const dt = Math.min(0.1, (t - this.last) / 1000);
       this.last = t;
       const w = this.canvas.clientWidth, h = this.canvas.clientHeight;

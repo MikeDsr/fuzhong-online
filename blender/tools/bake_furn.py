@@ -120,3 +120,86 @@ def fill(o, bad, layer='bake'):
         if l.vertex_index in bad and l.vertex_index in col:
             a.data[l.index].color = (*col[l.vertex_index], 1.0)
     return len(left)
+
+
+def smooth(o, name='bake', rounds=2):
+    """Baked corner colours: every corner is sampled for itself, so the cells of one flat face came out in slightly different tones (a
+    chequered table top). Corners at one point of one plane get their mean, then each point leans towards its neighbours along the edges."""
+    import numpy as np
+    me = o.data
+    n = len(me.loops)
+    if not n:
+        return
+    a = me.color_attributes[name]
+    col = np.empty(n * 4, 'f4'); a.data.foreach_get('color', col); col = col.reshape(-1, 4)
+    vi = np.empty(n, 'i4'); me.loops.foreach_get('vertex_index', vi)
+    co = np.empty(len(me.vertices) * 3, 'f4'); me.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
+    m = len(me.polygons)
+    st, ct = np.empty(m, 'i4'), np.empty(m, 'i4')
+    me.polygons.foreach_get('loop_start', st); me.polygons.foreach_get('loop_total', ct)
+    nor = np.empty(m * 3, 'f4'); me.polygons.foreach_get('normal', nor); nor = nor.reshape(-1, 3)
+    order = np.argsort(st); st, ct, nor = st[order], ct[order], nor[order]
+    key = np.concatenate([np.round(co[vi] * 1000), np.round(np.repeat(nor, ct, 0) * 20)], 1).astype('i4')
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    k = inv.max() + 1
+    num = np.bincount(inv, minlength=k)
+    val = np.stack([np.bincount(inv, col[:, c], k) / num for c in range(3)], 1)
+    nxt = np.arange(n) + 1
+    nxt[st + ct - 1] = st
+    p, q = inv, inv[nxt]
+    deg = np.bincount(p, minlength=k) + np.bincount(q, minlength=k)
+    for _ in range(rounds):
+        near = np.stack([(np.bincount(p, val[q, c], k) + np.bincount(q, val[p, c], k)) / np.maximum(deg, 1) for c in range(3)], 1)
+        val = val * .5 + near * .5
+    col[:, :3] = val[inv]
+    a.data.foreach_set('color', col.ravel())
+
+
+def stitch(o, d=.0005):
+    """Joins the pieces of flat walls, floors and ceilings: corners in one place, and corners that lie on a neighbour's edge. Else every
+    piece is an island of its own in the bake and its rim shows (streaks along the triangles of a round ceiling, seams beside doors)."""
+    from mathutils.kdtree import KDTree
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+
+    def weld():
+        seen, twin = {}, set()                     # two faces back to back on the same corners must stay two
+        for f in bm.faces:
+            k = tuple(sorted((round(v.co.x, 3), round(v.co.y, 3), round(v.co.z, 3)) for v in f.verts))
+            if k in seen:
+                twin.update(f.verts)
+                twin.update(seen[k].verts)
+            seen[k] = f
+        bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if v not in twin], dist=d)
+    n0 = len(bm.verts)
+    weld()
+    bm.verts.ensure_lookup_table()
+    t = KDTree(len(bm.verts))
+    for i, v in enumerate(bm.verts):
+        t.insert(v.co, i)
+    t.balance()
+    cuts = 0
+    pts = [v.co.copy() for v in bm.verts]
+    for e in [e for e in bm.edges if e.is_boundary and e.calc_length() > .01]:
+        a, b = e.verts
+        A, B = a.co.copy(), b.co.copy()
+        u = B - A
+        L = u.length
+        on = []
+        for p, i, _ in t.find_range((A + B) / 2, L / 2):
+            s = (pts[i] - A).dot(u) / L
+            if .002 < s < L - .002 and (pts[i] - A - u * (s / L)).length < d:
+                on.append(s)
+        last, s0 = a, 0.0
+        for s in sorted(set(round(s, 4) for s in on)):
+            if s - s0 < .002:
+                continue
+            e, v = bmesh.utils.edge_split(e, last, (s - s0) / (L - s0))
+            e = next(g for g in v.link_edges if b in g.verts)
+            last, s0 = v, s
+            cuts += 1
+    weld()
+    print('[stitch]', o.name, n0, '->', len(bm.verts), 'corners,', cuts, 'edges cut', flush=True)
+    bm.to_mesh(o.data)
+    bm.free()

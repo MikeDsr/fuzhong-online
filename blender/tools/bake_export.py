@@ -37,7 +37,7 @@ OUT = os.path.abspath(arg('--out', 'web/public/assets/gate'))
 # web/public/assets/teach_in): the web loads it after the campus and draws it only near the building.
 # The campus run leaves it out (it stays in the scene for the light, but is neither baked nor exported).
 ONLY = arg('--only', '')
-SEPARATE = ('teach_in', 'teach_cls', 'canteen_in', 'dorm_', 'gym_in')    # collection name prefixes baked on their own (teach_cls_s, teach_cls_n, ...)
+SEPARATE = ('teach_in', 'teach_cls', 'canteen_in', 'dorm_', 'gym_in', 'library_in', 'kjg_in')    # collection name prefixes baked on their own (teach_cls_s, teach_cls_n, ...)
 
 
 def in_part(c):
@@ -55,7 +55,7 @@ DROP_PREFIX = ('cedar_', 'bush_')                 # old placeholder trees (gate 
                                                   # web draws them from assets/trees (instanced)
 LIVE_MATS = {'clear_glass', 'chainlink', 'cable', 'glass_dark', 'glass_navy', 'water_bottle',
              'dome_metal', 'gold_leaf', 'school_badge',
-             'led_screen', 'led_sign', 'led_sign_blank', 'led_canteen', 'led_gym_n', 'led_gym_s', 'door_label'}                    # 教学楼 interior: lit screens, shown unlit at full brightness   # shiny/metal or image-textured: lit live
+             'led_screen', 'led_sign', 'led_sign_blank', 'led_canteen', 'led_gym_n', 'led_gym_s', 'led_kjg', 'door_label'}                    # 教学楼 interior: lit screens, shown unlit at full brightness   # shiny/metal or image-textured: lit live
 DENSE_KEYS = ('_tiles', '_wadang', '_hips', '_ridge', '_rafters', 'lattice', 'door_', 'ped_gate',
               'retract_gate', 'stone_balls', 'cone_', 'furniture', 'details', 'house_number',
               'plaque_text', '_txt', 'guard_glass', 'guard_door',
@@ -64,7 +64,8 @@ DENSE_KEYS = ('_tiles', '_wadang', '_hips', '_ridge', '_rafters', 'lattice', 'do
               'balustrade', 'court_gear', 'court_lines', 'garden_fence', 'tap_', 'space_frame', 'lanterns', 'nanmen_retract',
               'pavilion_roof', '_ribs', 'lane_furniture', 'pavilion_couplets', 'pond_lotus',
               'teach_in_fixtures', 'teach_in_slogan', 'teach_in_wall_', 'teach_cls_',
-              'canteen_in_fixtures', 'canteen_in_slogan', 'dorm_in_fixtures', 'gym_in_fixtures')
+              'canteen_in_fixtures', 'canteen_in_slogan', 'dorm_in_fixtures', 'gym_in_fixtures', 'library_in_fixtures',
+              'kjg_in_fixtures')
 SPLIT_KEYS = ('canteen_terrace_rails', 'canteen_pipe_rails', 'fence_court_posts')    # campus: see bake_vertex
 # (court_pads are large flat quads: a per-vertex bake leaves them black, so they go into the atlas;
 #  ground_far gets its own atlas, see GROUPS)
@@ -75,6 +76,8 @@ GROUPS = [   # texture-bake groups: (name, predicate) — one atlas each
     ('teach', lambda o: o['src_coll'] == 'teach'),           # 教学楼: its own atlas (detail)
     ('library', lambda o: o['src_coll'] == 'library'),       # 佳賢圖書馆 trims, roof, cylinder
     ('sports', lambda o: o['src_coll'] == 'sports'),         # 主席台 body, signpost posts, ...
+    ('kjg', lambda o: o['src_coll'] == 'campus_bldg' and o['src'].startswith(('kjg_', 'bld_kejilou_east'))),   # 科技馆 outside and the block beside it: in the one atlas
+                                                             # with all other blocks its white bands were too few pixels and baked black
     ('bldg', lambda o: o['src_coll'] == 'campus_bldg'),
     ('garden', lambda o: o['src_coll'] == 'garden'),         # 园子, 锅炉房 lane (garden.py)
     ('gym', lambda o: o['src'] == 'gym'),                    # 体育馆's outside (gym.py): with the rest of the south part in one
@@ -87,6 +90,8 @@ GROUPS = [   # texture-bake groups: (name, predicate) — one atlas each
     ('dorm_fur', lambda o: o['src'] == 'dorm_panels'),       # their lockers, desks, boards (bake_furn.py)
     ('dorm_in', lambda o: o['src_coll'] == 'dorm_in'),       # 1号 / 2号学生公寓 (--only dorm_in)
     ('gym_in', lambda o: o['src_coll'] == 'gym_in'),         # 体育馆 inside (--only gym_in)
+    ('library_in', lambda o: o['src_coll'] == 'library_in'), # 图书馆 inside (--only library_in)
+    ('kjg_in', lambda o: o['src_coll'] == 'kjg_in'),         # 科技馆 + 小会议厅 inside (--only kjg_in)
     ('env', lambda o: True),
 ]
 
@@ -112,7 +117,7 @@ if not ONLY:     # the interior's lamps light the interior bakes only: the campu
         if o.type == 'LIGHT' and o.name.startswith(SEPARATE):
             o.hide_render = True
 else:            # and each interior's bake sees only its own building's lamps (doorlamp_: gym.door, for the campus bake)
-    mine = next((p for p in ('canteen_', 'dorm_', 'gym_') if ONLY.startswith(p)), 'teach_')
+    mine = next((p for p in ('canteen_', 'dorm_', 'gym_', 'library_', 'kjg_') if ONLY.startswith(p)), 'teach_')
     for o in sc.objects:
         if o.type == 'LIGHT' and (o.name.startswith('doorlamp_') or o.name.startswith(SEPARATE) and not o.name.startswith(mine)):
             o.hide_render = True
@@ -146,6 +151,9 @@ def mat_name(o):
 live = [o for o in meshes if mat_name(o) in LIVE_MATS]
 lparts = [o for o in meshes if o not in live and mat_name(o).startswith('detail_')]
 vparts = [o for o in meshes if o not in live and o not in lparts and any(k in o['src'] for k in DENSE_KEYS)]
+if ONLY in ('library_in', 'kjg_in'):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import bake_furn
 if ONLY == 'dorm_in':                            # the rooms' panels (lockers, desks, boards) go into an atlas: bake_furn.py
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import bake_furn
@@ -288,7 +296,12 @@ def bake_texture_group(gname, objs):
             n.name = 'BAKE_TARGET'
             n.image = img
             nt.nodes.active = n
-    tight = ONLY == 'dorm_in' or gname == 'gym'
+    if gname in ('library_in', 'kjg_in', 'kjg'):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import bake_furn
+        for o in rest:
+            bake_furn.stitch(o)
+    tight = ONLY == 'dorm_in' or gname in ('gym', 'kjg')
     gap = 0.0008 if tight else 0.003       # thousands of small islands: 12 px round each left no room for them
     select_only(parts)
     bpy.ops.object.mode_set(mode='EDIT')
@@ -352,9 +365,11 @@ def bake_vertex(objs):
                 bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
             bm.to_mesh(o.data)
             bm.free()
-    mine = [o for o in objs if ONLY == 'dorm_in' and o['src'].startswith('dorm_in_furniture')]
+    mine = [o for o in objs if ONLY == 'dorm_in' and o['src'].startswith('dorm_in_furniture') or
+            ONLY in ('library_in', 'kjg_in') and o['src'].startswith((ONLY + '_furniture', ONLY + '_fixtures'))]
     if mine:
-        bake_furn.split_edges(mine)
+        if ONLY == 'dorm_in':
+            bake_furn.split_edges(mine)
         near = bake_furn.tree([o for o in meshes if mat_name(o) not in LIVE_MATS])
         hid = {o.name: bake_furn.buried(o, near) for o in mine}
         log(f'buried vertices: {sum(map(len, hid.values()))} of {sum(len(o.data.vertices) for o in mine)}')
@@ -371,6 +386,8 @@ def bake_vertex(objs):
     m = baked_material('vbaked')
     for o in mine:
         bake_furn.fill(o, hid[o.name])
+        if ONLY != 'dorm_in':
+            bake_furn.smooth(o)
     for o in objs:
         a = o.data.color_attributes['bake']
         vals = [0.0] * (len(a.data) * 4)
@@ -420,6 +437,11 @@ def bake_light_group(objs, name='light', res=RES):
     select_only([o])
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
+    if ONLY in ('library_in', 'kjg_in'):
+        bpy.ops.object.mode_set(mode='OBJECT')
+        bake_furn.stitch(o)
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
     # weld first: meshes made of separate quads (the field's turf rings, the track) otherwise unwrap into
     # thousands of tiny islands, and the thin ones bake black (owner: black wedges on the field)
     bpy.ops.mesh.remove_doubles(threshold=0.002)
@@ -467,7 +489,7 @@ IN_C = 'wuc_'                                     # the fronts along 五城路 (
 PFX = '_in' if ONLY else ''                      # interior light maps: light_in.webp ...
 lp_b = [o for o in lparts if o['src_coll'] in LIGHT_B]
 lp_c = [o for o in lparts if o['src_coll'] in LIGHT_C or o['src'].startswith(IN_C)]
-lp_d = [o for o in lp_c if o['src'] == 'gym']     # 体育馆's brick walls: a map of their own (they would take half of light_c)
+lp_d = [o for o in lparts if o['src'] in ('gym', 'kjg_tile')]     # 体育馆's brick walls, the 科技馆's panels: a map of their own (they would take half of light_c)
 lp_c = [o for o in lp_c if o not in lp_d]
 lp_a = [o for o in lparts if o not in lp_b and o not in lp_c and o not in lp_d]
 lightmaps = {}
@@ -478,7 +500,7 @@ if lp_b:
 if lp_c:
     lightmaps['lbaked_light_c' + PFX] = bake_light_group(lp_c, 'light_c' + PFX)
 if lp_d:
-    lightmaps['lbaked_light_d' + PFX] = bake_light_group(lp_d, 'light_d' + PFX, RES // 2)
+    lightmaps['lbaked_light_d' + PFX] = bake_light_group(lp_d, 'light_d' + PFX, RES * 3 // 4)
 lightmap = lightmaps.get('lbaked_light' + PFX)
 
 # ---------------------------------------------------------------- 4. export
@@ -527,6 +549,10 @@ with open(os.path.join(OUT, 'bake.json'), 'w') as f:
     if ONLY == 'gym_in' and sc.get('gym_seats'):               # the stands' seats; where the building stands (gym_plan.world)
         meta['seats'] = json.loads(sc['gym_seats'])
         meta['frame'] = json.loads(sc['gym_frame'])
+    for part, key in (('library_in', 'library'), ('kjg_in', 'kjg')):    # their seats and outlines
+        if ONLY == part and sc.get(key + '_seats'):
+            meta['seats'] = json.loads(sc[key + '_seats'])
+            meta['frame'] = json.loads(sc[key + '_frame'])
     if ONLY == 'dorm_in' and sc.get('dorm'):                   # the modules and where the web puts their copies (dorm_in.py)
         meta['dorm'] = json.loads(sc['dorm'])
     json.dump(meta, f)

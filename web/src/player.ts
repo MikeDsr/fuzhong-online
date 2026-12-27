@@ -355,7 +355,7 @@ export class Player {
       }
       const dx = b[0] - cx, dy = b[1] - cy, dz = b[2] - cz, r = b[3] + reach, d = dx * dx + dy * dy + dz * dz;
       if (anew && d < (r + 6) * (r + 6)) this.wide.push(c);
-      if (d < r * r && !c.off) out.push(c);
+      if (d < r * r && !c.off && !c.soft) out.push(c);
     }
     return out;
   }

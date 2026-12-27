@@ -8,9 +8,10 @@ import { breather } from './pace';
  * triangles are (a grid of `cell` metres across, and `band` metres in height: the floors of a building), so
  * the pieces out of view are skipped (the floor mirror's view too). The pieces share the original vertex data
  * (only the triangle list is split): same triangles, same materials, the same picture.
+ * split: instead of the height bands, a number for each triangle's place (annex.ts: the storey; from its middle, lowest and highest point); kept as geometry.userData.part.
  * Run before the first render; colliders are built from the original meshes before this.
  */
-export async function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6, minTris = 3000) {
+export async function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6, minTris = 3000, split: ((v: THREE.Vector3, lo: number, hi: number) => number) | null = null) {
   root.updateMatrixWorld(true);
   const meshes: THREE.Mesh[] = [];
   root.traverse((o) => {
@@ -35,15 +36,15 @@ export async function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6
       const a = idx ? idx.getX(t * 3) : t * 3, b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
       v.set((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3,
         (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3).applyMatrix4(mw);
-      const k = `${Math.floor(v.x / cell)},${Math.floor(v.y / band)},${Math.floor(v.z / cell)}`;
+      const k = `${Math.floor(v.x / cell)},${split ? split(v, Math.min(pos.getY(a), pos.getY(b), pos.getY(c)) + mw.elements[13], Math.max(pos.getY(a), pos.getY(b), pos.getY(c)) + mw.elements[13]) : Math.floor(v.y / band)},${Math.floor(v.z / cell)}`;
       let list = buckets.get(k);
       if (!list) buckets.set(k, list = []);
       list.push(a, b, c);
     }
-    if (buckets.size < 2) continue;
+    if (buckets.size < 2 && !split) continue;
     const parent = m.parent!;
     const big = pos.count > 65535;
-    for (const list of buckets.values()) {
+    for (const [key, list] of buckets) {
       await breathe();
       const cg = new THREE.BufferGeometry();
       for (const [name, attr] of Object.entries(g.attributes)) cg.setAttribute(name, attr);   // shared buffers
@@ -51,6 +52,7 @@ export async function chunkMeshes(root: THREE.Object3D, cell: number, band = 1e6
       // bounds of this piece only (computeBoundingSphere would take every vertex of the shared buffer)
       const box = new THREE.Box3();
       for (const i of list) box.expandByPoint(v.fromBufferAttribute(pos, i));
+      if (split) cg.userData.part = Number(key.split(',')[1]);
       cg.boundingBox = box;
       cg.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
       const piece = new THREE.Mesh(cg, m.material);

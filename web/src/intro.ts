@@ -1,17 +1,17 @@
 /**
  * The opening (owner 2026-12-22: 炫酷、回忆杀、催人泪下): the page around it, its sound, the order of things. What one sees is
- * drawn by stage.ts, in a worker: a pop-up book of the school while the campus loads, then the blackboard whose writing
- * turns into the school gate.
+ * drawn by stage.ts, in a worker: a pop-up book of the school while the campus loads, then the blackboard with his line,
+ * which opens on the school gate.
  *
- * - Nobody waits for it: once the campus is in, 进入校园 is there; 跳过 / Esc ends the rest at once.
- *   In the same browser tab it plays once (the book still turns while loading); ?intro=0 leaves it out, ?intro=1 always
- *   plays it, ?npc=0 (screenshot scripts): out.
+ * - Nobody waits for it (owner 2026-12-26: the way in was too long): once the campus is in, 进入校园 is there; the board takes about
+ *   3 s; 跳过, Esc, a tap or a key ends it at once. It plays once on a device, after that the book while loading is all; ?intro=0
+ *   leaves it out, ?intro=1 always plays it, ?npc=0 (screenshot scripts): out.
  * - While the stage covers everything the game does not draw (covers), and that is when the interiors are unpacked.
  * - Sound: browsers allow it only after a tap or key. All of it is made here: the bell, the chalk, and the
  *   melody of 送别 (J. P. Ordway, 1868; words by 李叔同: long out of copyright) on the game's own piano (piano.ts).
  */
 import { renderNote } from './piano';
-import type { Sketch, Stage } from './stage';
+import type { Stage } from './stage';
 
 const $ = (id: string) => document.getElementById(id)!;
 const Q = location.search;
@@ -138,10 +138,9 @@ class Sound {
     this.noise(at, 0.018, 1700, 1.5, 0.5);
     this.noise(at + 0.012, Math.max(0.04, dur), 3100 + Math.random() * 1500, 1.1, 0.075);
   }
-  /** A page turned; a camera's shutter; the dust taking off. */
+  /** A page turned; a camera's shutter. */
   page() { this.noise(0.02, 0.42, 2100, 0.5, 0.10); this.noise(0.34, 0.16, 900, 0.7, 0.09); }
   shutter() { this.noise(0, 0.02, 2600, 1.2, 0.35); this.noise(0.07, 0.03, 1700, 1.2, 0.30); }
-  wind() { this.noise(0, 3.6, 620, 0.5, 0.10); this.noise(0.4, 3.0, 2400, 0.8, 0.030); }
 
   /** The electric bell in the corridor: a clapper on a steel gong, ~13 strokes a second. */
   bell(dur = 2.7) {
@@ -196,42 +195,12 @@ class Theatre {
   }
   ready() { this.w?.postMessage({ t: 'ready' }); this.s?.ready(); }
   enter() { this.w?.postMessage({ t: 'enter' }); void this.s?.enter(); }
-  sketch(k: Sketch) { this.w?.postMessage({ t: 'sketch', k }, [k.image, k.points.buffer]); this.s?.setSketch(k); }
   show(i: number, ph: number) { this.w?.postMessage({ t: 'show', i, ph }); this.s?.show(i, ph); }
   close() {
     this.w?.postMessage({ t: 'close' });                                  // (it empties itself slowly and then sleeps)
     this.s?.dispose();
     this.w = this.s = null;
   }
-}
-
-/** The game's picture as a chalk drawing: its lines (red), its light parts (green), and places on the lines for the dust. */
-async function makeSketch(src: HTMLCanvasElement): Promise<Sketch> {
-  const w = Math.min(1400, src.width), h = Math.round(src.height * w / src.width);
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true })!;
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(src, 0, 0, w, h);
-  const d = g.getImageData(0, 0, w, h), p = d.data, L = new Float32Array(w * h), M = new Float32Array(w * h);
-  for (let i = 0; i < L.length; i++) L[i] = (p[i * 4] * 0.35 + p[i * 4 + 1] * 0.45 + p[i * 4 + 2] * 0.2) / 255;
-  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-    const i = y * w + x;
-    const gx = L[i - w + 1] + 2 * L[i + 1] + L[i + w + 1] - L[i - w - 1] - 2 * L[i - 1] - L[i + w - 1];
-    const gy = L[i + w - 1] + 2 * L[i + w] + L[i + w + 1] - L[i - w - 1] - 2 * L[i - w] - L[i - w + 1];
-    M[i] = Math.hypot(gx, gy);
-  }
-  const P: number[] = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x, m = M[i];
-    const near = x && y && x < w - 1 && y < h - 1 ? (M[i - 1] + M[i + 1] + M[i - w] + M[i + w]) / 4 : 0;
-    const e = Math.min(1, Math.max(0, (Math.max(m, near * 0.8) - 0.12) / 0.42));
-    p[i * 4] = e * 255; p[i * 4 + 1] = L[i] * 255; p[i * 4 + 2] = 0; p[i * 4 + 3] = 255;
-    if (e > 0.45 && Math.random() < 0.6) P.push(x / w * 2 - 1, 1 - y / h * 2);
-  }
-  g.putImageData(d, 0, 0);
-  const image = await createImageBitmap(c, { imageOrientation: 'flipY', colorSpaceConversion: 'none' });
-  return { image, points: new Float32Array(P) };
 }
 
 // ---------------------------------------------------------------- the whole
@@ -273,7 +242,7 @@ export class Intro {
   private wake() {
     if (!this.running) return;
     this.sound.unlock();
-    this.sound.song(this.root.classList.contains('bell') ? 2.0 : 0.25);
+    this.sound.song(this.root.classList.contains('bell') ? 1.2 : 0.25);
     this.root.classList.add('sounding');
   }
 
@@ -288,23 +257,23 @@ export class Intro {
   private until(t: string) { return new Promise<Msg>((r) => (this.failed ? r({ t: 'fail' }) : this.waits.set(t, r))); }
 
   /**
-   * The campus is ready: offer the way in, play the board; ends when the menu may open. picture(): draws the game once,
-   * now, and returns its canvas.
+   * The campus is ready: offer the way in, play the board; ends when the menu may open.
    */
-  async finish(picture: () => HTMLCanvasElement) {
+  async finish() {
     if (!this.on) return this.leave();
     const root = this.root;
     root.classList.add('ready');
     this.covers = !this.failed;
     const key = (e: KeyboardEvent) => {
       if (e.code === 'Escape') { e.preventDefault(); this.skip(); }
-      if ((e.code === 'Space' || e.code === 'Enter') && !root.classList.contains('bell')) { e.preventDefault(); $('intro-go').click(); }
+      else if (root.classList.contains('bell')) { if (!e.repeat) this.skip(); } else if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); $('intro-go').click(); }
     };
     addEventListener('keydown', key);
+    root.addEventListener('pointerdown', (e) => { if (root.classList.contains('bell') && !(e.target as HTMLElement).closest('#intro-sound')) this.skip(); });
     $('intro-skip').addEventListener('click', () => this.skip());
-    try { await Promise.race([this.skipped, this.play(picture)]); } catch (e) { console.warn('intro:', e); }
+    try { await Promise.race([this.skipped, this.play()]); } catch (e) { console.warn('intro:', e); }
     removeEventListener('keydown', key);
-    try { sessionStorage.setItem(SEEN, '1'); } catch { /* private mode */ }
+    try { localStorage.setItem(SEEN, '1'); } catch { /* private mode */ }
     this.leave();
   }
 
@@ -319,7 +288,7 @@ export class Intro {
   /** The visitor is walking now: the song dies away. */
   quiet() { this.sound.close(5); }
 
-  private async play(picture: () => HTMLCanvasElement) {
+  private async play() {
     const root = this.root;
     // the button, or by itself once the book has been through (owner 2026-12-22: no second round when all is loaded)
     const byItself = await new Promise<boolean>((r) => {
@@ -332,26 +301,18 @@ export class Intro {
     const write = this.until('write');
     this.stage?.enter();                                                 // (first: opening the sound takes a moment)
     // (nobody has touched the page yet: the browser allows no sound, and a bell kept back would ring at the first tap)
-    if (!byItself || this.sound.ctx) { this.wake(); this.sound.bell(); }
+    if (!byItself || this.sound.ctx) { this.wake(); this.sound.bell(1.6); }
     if (this.failed || !this.stage) return;
     const m = await write;
     if (!this.running || m.t !== 'write') return;
     const from = m.from as number;
-    for (const [a, d] of m.strokes as [number, number][]) this.sound.chalk(from + a, d * 0.85);
-    const rise = this.until('rise'), reveal = this.until('reveal'), done = this.until('done');
-    void rise.then(() => { if (this.running) this.sound.wind(); });
-    void reveal.then(() => { this.covers = false; });                     // the game draws again, the board is about to open
-    await new Promise((r) => setTimeout(r, 1500));
-    if (!this.running) return;
-    this.covers = false;                                                 // a few frames of the game, so its camera is in place
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
-    if (!this.running) return;
-    this.covers = true;
-    this.stage.sketch(await makeSketch(picture()));
+    (m.strokes as [number, number][]).forEach(([a, d], i) => { if (i % 4 === 0) this.sound.chalk(from + a, d * 2); });      // (several at once: not every one is heard)
+    const done = this.until('done');
+    void this.until('reveal').then(() => { this.covers = false; });       // the game draws again, the board is about to open
     await done;
   }
 }
 
 function seen() {
-  try { return !!sessionStorage.getItem(SEEN); } catch { return false; }
+  try { return !!localStorage.getItem(SEEN); } catch { return false; }
 }

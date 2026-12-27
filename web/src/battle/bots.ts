@@ -1,4 +1,4 @@
-import { AMMO, COAT, HAT, LEVELS, RULES, SPOTS, THROWS, WEAPONS, ZONE, paceAt, type ThrowId, type WeaponId } from './data';
+import { AMMO, COAT, HAT, LEVELS, RULES, SPOTS, THROWS, WEAPONS, ZONE, leftAt, type Skill, type ThrowId, type WeaponId } from './data';
 import type { Way } from './nav';
 import { CROUCH, EYE, pick, rnd, wrap, type Fighter, type Item, type Sim } from './sim';
 
@@ -12,7 +12,7 @@ import { CROUCH, EYE, pick, rnd, wrap, type Fighter, type Item, type Sim } from 
  */
 type Kind = 'rush' | 'hold' | 'roam';
 interface Mind {
-  f: Fighter; kind: Kind;
+  f: Fighter; kind: Kind; L: Skill;
   jumpAt: number; tx: number; tz: number;          // where it leaves the plane, where to
   way: Way | null; leg: number; goal: number; asked: number; waitWay: boolean; from: number;
   cell: number;
@@ -40,19 +40,27 @@ export class Bots {
   private job: { m: Mind; it: Generator<void, Way | null>; b: number } | null = null;
   private rays = 0;
   private turn = 0;
-  private L;
+  /** How far they notice each other just now (factor), after how many are left (data.ts LEFT) and how many are at it already. */
+  private heat = 1;
 
   constructor(private sim: Sim) {
-    this.L = LEVELS[sim.level];
     for (const f of sim.fighters) if (f.bot) this.minds.push(this.mind(f));
     this.plan();
   }
   private mind(f: Fighter): Mind {
     const r = Math.random();
-    return { f, kind: r < 0.35 ? 'rush' : r < 0.6 ? 'hold' : 'roam', jumpAt: 0, tx: 0, tz: 0, way: null, leg: 0, goal: -1, asked: -9, waitWay: false, from: -1, cell: -1,
+    return { f, L: this.skill(f), kind: r < 0.35 ? 'rush' : r < 0.6 ? 'hold' : 'roam', jumpAt: 0, tx: 0, tz: 0, way: null, leg: 0, goal: -1, asked: -9, waitWay: false, from: -1, cell: -1,
       foe: -1, seen: -99, seenFor: 0, lost: 0, fx: 0, fy: 0, fz: 0, react: 0, ey: 0, ep: 0, gy: 0, gp: 0, drift: 0, burst: 0, pause: 0, crouchT: 0,
       think: Math.random() * 0.3, look: 0, lookYaw: 0, want: null, wantT: 0, bans: new Set(), spot: -1, stay: 0, strafe: 0, strafeT: 0, hide: 0,
-      stuck: 0, px: 0, pz: 0, doorT: 0, heard: -99, duel: 0, enough: rnd(5, 10), truce: -1, spotT: -99, go: false };
+      stuck: 0, px: 0, pz: 0, doorT: 0, heard: -99, duel: 0, enough: rnd(12, 20), truce: rnd(60, 130), spotT: -99, go: false };
+  }
+
+  /** Nobody is quite like the next one: some are better than the level says, some worse. The one who goes with the player knows how it is done. */
+  private skill(f: Fighter): Skill {
+    const b = this.boss(f);
+    if (b && !b.bot) return { ...LEVELS.normal, see: 75, crowd: 9 };
+    const L = LEVELS[this.sim.level], k = Math.exp(rnd(-0.35, 0.35));
+    return { ...L, react: [L.react[0] * k, L.react[1] * k], err0: L.err0 * k, err1: L.err1 * k, settle: L.settle / k };
   }
 
   /** Everyone picks a place to land. */
@@ -94,6 +102,7 @@ export class Bots {
   update(dt: number, ms: number) {
     this.rays = 9;
     this.ways(ms);
+    this.warm();
     const n = this.minds.length;
     this.turn = (this.turn + 1) % n;
     for (let i = 0; i < n; i++) {                    // (a different one first each frame: they share the rays)
@@ -103,6 +112,13 @@ export class Bots {
       if (m.f.state !== 'ground') { this.air(m, dt); continue; }
       this.mindful(m, dt);
     }
+  }
+
+  private warm() {
+    const s = this.sim;
+    let busy = 0;
+    for (const m of this.minds) if (m.foe >= 0 && m.f.state === 'ground' && s.fighters[m.foe].bot) busy++;
+    this.heat = Math.max(0.02, Math.min(1.3, 0.3 * Math.exp((s.alive - busy * 0.5 - leftAt(s.time)) * 0.9)));
   }
 
   // ---------------------------------------------------------------- down from the plane
@@ -209,7 +225,7 @@ export class Bots {
     return !s.hidden(f.x, y0, f.z, o.x, y1, o.z) && s.cast.clear(f.x, y0, f.z, o.x, y1, o.z);
   }
   private sense(m: Mind) {
-    const f = m.f, s = this.sim, L = this.L;
+    const f = m.f, s = this.sim, L = m.L;
     // first the one it has
     const cur = m.foe >= 0 ? s.fighters[m.foe] : null;
     if (cur) {
@@ -220,17 +236,17 @@ export class Bots {
     }
     let best: Fighter | null = null, bd = Infinity;
     for (const o of s.fighters) {
-      if (o === f || o === cur || o.team === f.team || o.state === 'out' || o.state === 'plane' || o.state === 'dive' || (o.bot && s.time < m.truce)) continue;
+      if (o === f || o === cur || o.team === f.team || o.state === 'out' || o.state === 'plane' || o.state === 'dive') continue;
+      const shotMe = f.hurtBy === o.id && s.time - f.hitT < 2.5;
       const dx = o.x - f.x, dz = o.z - f.z, d = Math.hypot(dx, dz);
       const loud = s.time - o.shotT < 0.6;
       let reach = L.see * (o.crouch > 0.5 && !loud ? 0.55 : 1) * (loud ? 1.35 : 1);
-      // while everybody still searches for something to hold, they look at the floor more than at each other; and they notice each
-      // other later than the player would expect of them, else nobody is left when one has found a gun
-      reach *= paceAt(s.time).sight;
-      if (o.bot) reach *= s.alive > 8 ? 0.6 : 0.8;
+      // (each other as far as the match can bear; the player later while everybody still searches for something to hold)
+      if (o.bot) { if (f.bot) reach = Math.max(1.5 + 10 * Math.min(1, this.heat * 1.5), reach * this.heat); } else reach *= s.time < 90 ? 0.35 : s.time < 190 ? 0.55 : s.time < 375 ? 0.8 : 1;
       if (d > reach || Math.abs(o.y - f.y) > 25) continue;
       const off = Math.abs(wrap(Math.atan2(-dx, -dz) - f.yaw));
-      const shotMe = f.hurtBy === o.id && s.time - f.hitT < 2.5;
+      if (!shotMe && s.time < m.truce && (o.bot || d > 3)) continue;
+      if (f.bot && !o.bot && !shotMe && d > 14 && this.minds.filter((q) => q !== m && q.foe === o.id && q.f.state === 'ground').length >= L.crowd) continue;      // (not all of them at the same person)
       if (off > 1.0 && !shotMe && !(d < 9 && o.speed > 5) && !(loud && d < 35) && d > 3) continue;
       const v = d * (shotMe ? 0.4 : 1) * (1 + off * 0.3) * (o.state === 'down' ? 3 : 1);
       if (v < bd) { bd = v; best = o; }
@@ -255,7 +271,7 @@ export class Bots {
       if (d > reach || Math.abs(y - f.y) > 9 || this.sim.time - m.heard < 3) continue;
       m.heard = this.sim.time;
       m.look = 1.4; m.lookYaw = Math.atan2(-(x - f.x), -(z - f.z)) + rnd(-0.2, 0.2);
-      if (m.kind === 'rush' && d < 60 && !this.boss(f) && this.geared(f) && Math.random() < 0.5) { m.want = null; this.ask(m, this.sim.nav.at(x + rnd(-4, 4), -z + rnd(-4, 4), y, 5)); m.stay = Math.max(m.stay, 12); }
+      if (m.kind === 'rush' && d < 60 && this.heat > 0.25 && !this.boss(f) && this.geared(f) && Math.random() < 0.5) { m.want = null; this.ask(m, this.sim.nav.at(x + rnd(-4, 4), -z + rnd(-4, 4), y, 5)); m.stay = Math.max(m.stay, 12); }
     }
   }
   private geared(f: Fighter) { const g = f.guns[0] ?? f.guns[1]; return !!g && g.mag + f.ammo[WEAPONS[g.id].ammo] > 25; }
@@ -277,7 +293,7 @@ export class Bots {
     if (inSight) {
       m.seenFor += dt;
       // two of them that get nowhere let go of each other after a while and move on (never of the player, and not among the last)
-      if (s.fighters[m.foe].bot && s.alive > 4 && (m.duel += dt) > m.enough) { m.duel = 0; m.enough = rnd(5, 10); m.truce = s.time + rnd(14, 30); m.foe = -1; m.seenFor = 0; m.stay = 0; f.aiming = f.crouched = false; this.wander(m); return; }
+      if (s.fighters[m.foe].bot && s.alive > 4 && (m.duel += dt) > m.enough && s.time - Math.max(f.hitT, s.fighters[m.foe].hitT) > 4) { m.duel = 0; m.enough = rnd(12, 20); m.truce = s.time + rnd(8, 16); m.foe = -1; m.seenFor = 0; m.stay = 0; f.aiming = f.crouched = false; this.wander(m); return; }
       this.fight(m, dt); return;
     }
     m.duel = Math.max(0, m.duel - dt * 0.3);
@@ -392,7 +408,7 @@ export class Bots {
       let w = s.worth(f, i);
       if (w <= 0) { if (!i.key.startsWith('w:')) continue; w = this.better(f, i) ? 3 : 0; if (!w) continue; }
       const v = w / (4 + Math.hypot(dx, dz) + up * 5);
-      if (v > bv) { bv = v; best = i; }
+      if (v > bv && !(this.heat < 0.4 && this.alone(i.cell, f) < 9)) { bv = v; best = i; }
     }
     if (!best) return false;
     m.want = best; m.wantT = s.time;
@@ -403,6 +419,19 @@ export class Bots {
     const id = i.key.slice(2) as WeaponId;
     if (f.guns[0]?.id === id || f.guns[1]?.id === id) return false;
     return FAVOUR[id] > Math.min(FAVOUR[f.guns[0]?.id ?? 'pistol'], FAVOUR[f.guns[1]?.id ?? 'pistol']) + 0.9;
+  }
+  /** How far the next one of another team is from a cell. */
+  private alone(c: number, f: Fighter) {
+    const s = this.sim, x = s.nav.x(c), z = -s.nav.y(c), y = s.nav.h(c);
+    let d = 99;
+    for (const o of s.fighters) if (o.team !== f.team && (o.state === 'ground' || o.state === 'glide')) d = Math.min(d, Math.hypot(o.x - x, o.z - z) + Math.abs(o.y - y) * 3);
+    return d;
+  }
+  /** One of several places to go to: away from the others while enough of them are out already, else any. */
+  private apart(f: Fighter, one: () => number) {
+    let best = one();
+    if (this.heat < 0.4) for (let n = 0, d = best < 0 ? -1 : this.alone(best, f); n < 5 && d < 40; n++) { const c = one(), q = c < 0 ? -1 : this.alone(c, f); if (q > d) { d = q; best = c; } }
+    return best;
   }
   private wander(m: Mind) {
     const s = this.sim, nav = s.nav, f = m.f, z = s.next, o = this.boss(f);
@@ -415,9 +444,12 @@ export class Bots {
     }
     if (m.stay <= 0) {                                                     // on to another place
       m.stay = rnd(25, 60);
-      const c = z.r < ZONE.first ? this.inside(z.x, z.z, z.r * 0.8, f) : -1;
-      const sp = pick(SPOTS), b = sp.box, i = sp.indoor !== undefined && Math.random() < 0.7 && nav.rooms[sp.indoor].length ? pick(nav.rooms[sp.indoor]) : nav.ground(rnd(b[0], b[2]), rnd(b[1], b[3]), 4);
-      this.ask(m, c >= 0 ? c : i);
+      this.ask(m, this.apart(f, () => {
+        const c = z.r < ZONE.first ? this.inside(z.x, z.z, z.r * 0.8, f) : -1;
+        if (c >= 0) return c;
+        const sp = pick(SPOTS), b = sp.box;
+        return sp.indoor !== undefined && Math.random() < 0.7 && nav.rooms[sp.indoor].length ? pick(nav.rooms[sp.indoor]) : nav.ground(rnd(b[0], b[2]), rnd(b[1], b[3]), 4);
+      }));
       return;
     }
     if (m.kind === 'hold' && this.geared(f) && Math.random() < 0.7) { m.look = rnd(1.5, 4); m.lookYaw = rnd(-3.14, 3.14); f.crouched = Math.random() < 0.6; m.think = 1.2; return; }
@@ -428,6 +460,7 @@ export class Bots {
       const c = b >= 0 ? pick(nav.rooms[b]) : nav.ground(f.x + Math.cos(a) * d, -f.z + Math.sin(a) * d, 3);
       if (c < 0 || (b >= 0 && Math.hypot(nav.x(c) - f.x, -nav.y(c) - f.z) + Math.abs(nav.h(c) - f.y) * 4 > 34)) continue;
       if (z.r < ZONE.first && Math.hypot(nav.x(c) - z.x, -nav.y(c) - z.z) > z.r * 0.95) continue;
+      if (this.heat < 0.4 && n < 4 && this.alone(c, f) < 14) continue;
       this.ask(m, c);
       return;
     }
@@ -503,7 +536,7 @@ export class Bots {
   }
 
   private fight(m: Mind, dt: number) {
-    const f = m.f, s = this.sim, L = this.L, o = s.fighters[m.foe], g = s.gun(f);
+    const f = m.f, s = this.sim, L = m.L, o = s.fighters[m.foe], g = s.gun(f);
     if (f.heal) f.heal = null;
     if (m.want) m.want = null;
     const dx = o.x - f.x, dz = o.z - f.z, d = Math.hypot(dx, dz) || 0.01, w = g ? WEAPONS[g.id] : WEAPONS.pistol;
@@ -539,7 +572,7 @@ export class Bots {
     if (!g || m.seenFor < m.react) return;
     if (g.mag === 0) { if (f.reload <= 0) { const other = f.guns.findIndex((q, i) => q && i !== f.cur && q.mag > 0); if (d < 14 && other >= 0) s.swap(f, other); else s.reload(f); } return; }
     const off = Math.abs(wrap(yaw - f.yaw)) + Math.abs(pitch - f.pitch);
-    if (m.pause > 0 || off > 0.05 + 0.5 / d || d > w.far) return;
+    if (m.pause > 0 || off > 0.05 + 0.5 / d || d > w.far || (d > 12 && !w.auto && f.aiming && f.ads < 0.8)) return;
     if (d < THROWS.balloon.r && d > 3 && f.throws.balloon === 0 && w.id === 'sniper' && Math.random() < 0.02) s.swap(f, 2);
     const sy = Math.sin(f.yaw), cy = Math.cos(f.yaw), cp = Math.cos(f.pitch), sp = Math.sin(f.pitch);
     const fx = -sy * cp, fz = -cy * cp;

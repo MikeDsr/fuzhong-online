@@ -26,6 +26,8 @@ export const BOXES: [string, number, number, number, number, number][] = [
   ['canteen', -168, 50, -106, 104, 13],
   ['gym', -4, 214, 66, 275, 14],
   ['dorm', -165, -2, -40, 24, 26],
+  ['library', 97, 24, 135, 71, 13],                                       // (with the terrace on its roof)
+  ['kjg', 47, -5, 120, 23, 13],                                           // 科技馆 and 小会议厅
 ];
 
 export async function buildIndoorNav(world: World, nav: Nav, log: (s: string) => void = console.log) {

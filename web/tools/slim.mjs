@@ -75,9 +75,9 @@ for (const file of process.argv.slice(2)) {
   await doc.transform(prune({ keepLeaves: true, keepAttributes: true }));   // the dropped data itself
 
   // same Draco settings as blender/tools/bake_export.py and blender/lib/trees.py (level 6; 20-bit positions
-  // and 16-bit UVs for the campus and the gym hall, Blender's defaults elsewhere): positions decoded from the old grid land
+  // and 16-bit UVs for the campus, the gym hall, the library and the 科技馆, Blender's defaults elsewhere): positions decoded from the old grid land
   // on the same grid again
-  const bigScene = /campus|gate|gym_in/.test(path.basename(path.dirname(file)));
+  const bigScene = /campus|gate|gym_in|library_in|kjg_in/.test(path.basename(path.dirname(file)));
   doc.createExtension(KHRDracoMeshCompression).setRequired(true).setEncoderOptions({
     method: KHRDracoMeshCompression.EncoderMethod.EDGEBREAKER,
     encodeSpeed: 4, decodeSpeed: 4,

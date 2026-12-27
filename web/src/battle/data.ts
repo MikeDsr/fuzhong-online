@@ -13,7 +13,7 @@ export interface Weapon {
   rpm: number; auto: boolean; pellets: number;
   mag: number; reload: number;                      // the full change of the tank
   perRound?: boolean;                               // filled one by one (reload = time for each)
-  speed: number; drop: number;                      // water leaves at speed, falls with drop (m/s2)
+  speed: number; size: number; drop: number;                      // water leaves at speed, falls with drop (m/s2)
   near: number; far: number; farDmg: number;        // full damage up to near, down to farDmg at far; beyond far it is spray
   hip: number; ads: number; bloom: number; bloomMax: number;    // spread (radians): from the hip, aimed; added per shot, at most
   kick: number; side: number; settle: number;       // recoil per shot (radians up / to the sides), how fast the hand brings it back (1/s)
@@ -25,23 +25,23 @@ export interface Weapon {
 
 export const WEAPONS: Record<WeaponId, Weapon> = {
   pistol: { id: 'pistol', name: '小黄鸭手枪', kind: '滋水手枪', ammo: 'light', slot: 'side', dmg: 17, head: 1.6, limb: 0.8, rpm: 380, auto: false, pellets: 1,
-    mag: 15, reload: 1.6, speed: 75, drop: 6, near: 14, far: 45, farDmg: 9, hip: 0.022, ads: 0.007, bloom: 0.008, bloomMax: 0.04,
+    mag: 15, reload: 1.6, speed: 120, drop: 6, size: 0.03, near: 14, far: 45, farDmg: 9, hip: 0.022, ads: 0.007, bloom: 0.008, bloomMax: 0.04,
     kick: 0.017, side: 0.006, settle: 9, adsTime: 0.16, move: 1, scopes: [1], sound: 45, len: 0.3 },
   smg: { id: 'smg', name: '蜂鸟 S9', kind: '冲锋水枪', ammo: 'light', slot: 'main', dmg: 15, head: 1.5, limb: 0.85, rpm: 820, auto: true, pellets: 1,
-    mag: 35, reload: 2.1, speed: 85, drop: 5, near: 18, far: 60, farDmg: 8, hip: 0.021, ads: 0.007, bloom: 0.0035, bloomMax: 0.035,
+    mag: 35, reload: 2.1, speed: 145, drop: 5, size: 0.03, near: 18, far: 60, farDmg: 8, hip: 0.021, ads: 0.007, bloom: 0.0035, bloomMax: 0.035,
     kick: 0.0062, side: 0.0044, settle: 8, adsTime: 0.2, move: 0.98, scopes: [1, 3], sound: 55, len: 0.55 },
   ar: { id: 'ar', name: '骤雨 A4', kind: '连发水枪', ammo: 'mid', slot: 'main', dmg: 21, head: 1.8, limb: 0.85, rpm: 650, auto: true, pellets: 1,
-    mag: 30, reload: 2.4, speed: 110, drop: 4.5, near: 35, far: 130, farDmg: 13, hip: 0.026, ads: 0.0036, bloom: 0.0038, bloomMax: 0.04,
+    mag: 30, reload: 2.4, speed: 200, drop: 4.5, size: 0.03, near: 35, far: 130, farDmg: 13, hip: 0.026, ads: 0.0036, bloom: 0.0038, bloomMax: 0.04,
     kick: 0.0095, side: 0.005, settle: 6.5, adsTime: 0.26, move: 0.95, scopes: [1, 3, 6], sound: 85, len: 0.78 },
   shotgun: { id: 'shotgun', name: '瀑布 M12', kind: '高压喷枪', ammo: 'heavy', slot: 'main', dmg: 13, head: 1.3, limb: 0.9, rpm: 75, auto: false, pellets: 9,
-    mag: 5, reload: 0.62, perRound: true, speed: 70, drop: 7, near: 7, far: 26, farDmg: 3, hip: 0.052, ads: 0.04, bloom: 0, bloomMax: 0,
+    mag: 5, reload: 0.62, perRound: true, speed: 110, drop: 7, size: 0.025, near: 7, far: 26, farDmg: 3, hip: 0.052, ads: 0.04, bloom: 0, bloomMax: 0,
     kick: 0.052, side: 0.012, settle: 5, adsTime: 0.24, move: 0.95, scopes: [1], sound: 80, len: 0.8 },
   dmr: { id: 'dmr', name: '清泉 K7', kind: '连狙水枪', ammo: 'mid', slot: 'main', dmg: 34, head: 2.0, limb: 0.85, rpm: 260, auto: false, pellets: 1,
-    mag: 12, reload: 2.7, speed: 150, drop: 4, near: 70, far: 200, farDmg: 26, hip: 0.045, ads: 0.0016, bloom: 0.012, bloomMax: 0.04,
-    kick: 0.028, side: 0.007, settle: 5, adsTime: 0.3, move: 0.92, scopes: [3, 6, 1], sound: 100, len: 0.9 },
-  sniper: { id: 'sniper', name: '长河 98', kind: '长管水枪', ammo: 'heavy', slot: 'main', dmg: 78, head: 2.3, limb: 0.8, rpm: 40, auto: false, pellets: 1,
-    mag: 5, reload: 3.0, speed: 190, drop: 3.6, near: 120, far: 260, farDmg: 64, hip: 0.07, ads: 0.0008, bloom: 0.05, bloomMax: 0.05,
-    kick: 0.06, side: 0.01, settle: 3.6, adsTime: 0.36, move: 0.9, scopes: [6, 3], sound: 130, len: 1.02 },
+    mag: 12, reload: 2.7, speed: 280, drop: 4, size: 0.035, near: 70, far: 200, farDmg: 26, hip: 0.045, ads: 0.0016, bloom: 0.012, bloomMax: 0.04,
+    kick: 0.021, side: 0.005, settle: 5, adsTime: 0.3, move: 0.92, scopes: [3, 6, 1], sound: 100, len: 0.9 },
+  sniper: { id: 'sniper', name: '长河 98', kind: '长管水枪', ammo: 'heavy', slot: 'main', dmg: 88, head: 2.6, limb: 0.8, rpm: 40, auto: false, pellets: 1,
+    mag: 5, reload: 3.0, speed: 400, drop: 3.6, size: 0.05, near: 120, far: 260, farDmg: 74, hip: 0.05, ads: 0.0008, bloom: 0.05, bloomMax: 0.05,
+    kick: 0.055, side: 0.004, settle: 5.5, adsTime: 0.36, move: 0.9, scopes: [6, 3], sound: 130, len: 1.02 },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
 
@@ -113,7 +113,9 @@ export const SPOTS: Spot[] = [
   { name: '篮球场', box: [-140, 86, -98, 160], loot: 'common', n: 12, pull: 1.2 },
   { name: '羽毛球场', box: [-140, 170, -105, 206], loot: 'common', n: 8, pull: 0.8 },
   { name: '校门', box: [-30, 5, 20, 40], loot: 'common', n: 13, pull: 1 },
-  { name: '图书馆', box: [76, 20, 132, 82], loot: 'common', n: 14, pull: 1 },
+  { name: '图书馆', box: [101, 28, 133, 68], indoor: 4, loot: 'common', n: 44, pull: 3 },
+  { name: '科技馆', box: [50, -2, 119, 16], indoor: 5, loot: 'common', n: 48, pull: 3 },
+  { name: '图书馆前', box: [76, 20, 101, 82], loot: 'common', n: 10, pull: 0.7 },
   { name: '南门', box: [-60, 205, 0, 252], loot: 'common', n: 13, pull: 0.9 },
 ];
 
@@ -132,16 +134,16 @@ export const ZONE = {
   finals: [[-47, 125, 28], [49, 50, 16], [52, 184, 14], [-118, 122, 12], [48, 126, 10], [-10, 26, 12], [90, 52, 9]] as [number, number, number][],
 };
 
-/** How the match warms up, by its time (s): what bots do to each other (factor of the damage) and how far they notice somebody (factor).
- * So that people are still left for the last circles; from the last row on it stays as it is. */
-export const PACE: { until: number; dmg: number; sight: number }[] = [
-  { until: 90, dmg: 0.1, sight: 0.2 },
-  { until: 190, dmg: 0.1, sight: 0.4 },
-  { until: 375, dmg: 0.13, sight: 0.6 },
-  { until: 515, dmg: 0.16, sight: 0.85 },
-  { until: Infinity, dmg: 0.3, sight: 1 },
-];
-export const paceAt = (t: number) => PACE.find((p) => t < p.until)!;
+/** How many should be left at which time (s). When there are more than that, the others notice each other further off, when there are fewer,
+ * later (bots.ts heat): so somebody goes out all the time, a duel is decided within seconds, and some are still there for the last circle. */
+export const LEFT: [number, number][] = [[60, 20], [120, 19], [190, 17], [265, 14.5], [375, 11.5], [430, 9.8], [515, 7.4], [560, 6], [620, 4.2], [655, 3], [725, 1]];
+export function leftAt(t: number) {
+  let a = LEFT[0];
+  for (const b of LEFT) { if (t < b[0]) return t <= a[0] ? a[1] : a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]); a = b; }
+  return a[1];
+}
+/** What the others' water does to each other (factor). */
+export const AMONG = 0.5;
 
 export const RULES = {
   players: 20,
@@ -155,11 +157,13 @@ export const RULES = {
 };
 
 export type Level = 'easy' | 'normal' | 'hard';
-/** The others. react: seconds before the first shot; err: aim error (radians) at first and once settled; see: how far. */
-export const LEVELS: Record<Level, { name: string; react: [number, number]; err0: number; err1: number; settle: number; see: number; dmg: number; burst: number }> = {
-  easy: { name: '轻松', react: [0.9, 1.6], err0: 0.1, err1: 0.035, settle: 0.7, see: 55, dmg: 0.55, burst: 0.6 },
-  normal: { name: '普通', react: [0.5, 1.05], err0: 0.07, err1: 0.019, settle: 1.1, see: 75, dmg: 0.8, burst: 0.8 },
-  hard: { name: '高手', react: [0.28, 0.6], err0: 0.045, err1: 0.0105, settle: 1.6, see: 95, dmg: 1, burst: 1 },
+/** The others. react: seconds before the first shot; err: aim error (radians) at first and once settled; see: how far; crowd: how many go for the
+ * same person at once; hurt: what their water does to the player (factor). */
+export interface Skill { react: [number, number]; err0: number; err1: number; settle: number; see: number; burst: number; crowd: number }
+export const LEVELS: Record<Level, Skill & { name: string; hurt: number }> = {
+  easy: { name: '轻松', react: [1, 1.9], err0: 0.14, err1: 0.046, settle: 0.7, see: 50, burst: 0.6, crowd: 1, hurt: 0.38 },
+  normal: { name: '普通', react: [0.75, 1.5], err0: 0.12, err1: 0.036, settle: 0.95, see: 65, burst: 0.75, crowd: 1, hurt: 0.43 },
+  hard: { name: '高手', react: [0.5, 1.05], err0: 0.09, err1: 0.026, settle: 1.2, see: 80, burst: 1, crowd: 2, hurt: 0.5 },
 };
 
 /** The others' names (made up; no real classmates). */

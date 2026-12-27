@@ -43,8 +43,9 @@ export class FloorReflection {
     this.uni.reflMatrix.value = this.texMat;
   }
 
-  /** Make a baked floor material reflective. strength: reflectance at grazing angles (polish). */
-  patch(mat: THREE.MeshBasicMaterial, strength: number) {
+  /** Make a baked floor material reflective. strength: reflectance at grazing angles (polish). near: read the mirror two of its pixels
+   *  towards the viewer (else the blur picks up the light behind a wall along its foot). */
+  patch(mat: THREE.MeshBasicMaterial, strength: number, near = false) {
     if (this.mats.has(mat)) return;
     this.mats.add(mat);
     const u = this.uni;
@@ -63,6 +64,10 @@ uniform vec2 reflTexel;`)
         .replace('#include <tonemapping_fragment>', `if (reflOn > 0.5 && abs(vReflW.y - reflPlaneY) < 0.035) {
   vec4 pc = reflMatrix * vec4(vReflW, 1.0);
   vec2 uv = pc.xy / pc.w;
+  ${near ? `vec3 q = cameraPosition - vReflW; q.y = 0.0;
+  vec4 pn = reflMatrix * vec4(vReflW + normalize(q) * min(0.05, length(q) * 0.2), 1.0);
+  vec2 dn = (pn.xy / pn.w - uv) / reflTexel;
+  uv += dn / max(length(dn), 1e-4) * 2.2 * reflTexel;` : ''}
   vec2 o = reflTexel * 1.5;
   vec3 r = texture2D(reflMap, uv).rgb * 0.36
          + (texture2D(reflMap, uv + vec2(o.x, 0.0)).rgb + texture2D(reflMap, uv - vec2(o.x, 0.0)).rgb
@@ -73,7 +78,7 @@ uniform vec2 reflTexel;`)
 }
 #include <tonemapping_fragment>`);
     };
-    mat.customProgramCacheKey = () => 'floor_reflection';
+    mat.customProgramCacheKey = () => near ? 'floor_reflection_near' : 'floor_reflection';
     mat.needsUpdate = true;
   }
 

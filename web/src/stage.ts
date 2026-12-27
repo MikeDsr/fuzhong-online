@@ -5,10 +5,9 @@
  *    buildings stand up out of the paper: a September morning at the gate, ginkgo leaves, a winter evening with the
  *    windows lighting up one after another, the run to the canteen in April, the track in June, the class photograph.
  *    Then September again: it goes round (about 23 s) for as long as the loading takes.
- * 2. enter(): into the book, and out in front of a blackboard in the late sun. A piece of chalk writes the owner's line,
- *    every stroke in its true order, the camera close by it, then drawing back.
- * 3. The writing goes up in dust, the dust settles as a chalk drawing of what the game shows at this very moment (the
- *    school gate), and colour runs through the drawing until the canvas is clear and the game itself is there.
+ * 2. enter(): into the book, and out in front of a blackboard in the late sun, where the owner's line writes itself, every
+ *    stroke in its true order, a few characters at once; then colour runs through the board until the canvas is clear and
+ *    the game itself is there. About 3 s in all (owner 2026-12-26: the long version, 11 s with a chalk drawing, tried people's patience).
  *
  * It runs in a worker of its own (stage.worker.ts) on an OffscreenCanvas, so nothing the page does (unpacking models,
  * building colliders) can make it stutter; on a browser without that, on the page. No DOM in here for that reason.
@@ -17,7 +16,6 @@
 import * as THREE from 'three';
 
 export interface StageOptions { w: number; h: number; dpr: number; base: string; low: boolean; at?: number }
-export interface Sketch { image: ImageBitmap; points: Float32Array }
 type Post = (m: { t: string; [k: string]: unknown }) => void;
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -109,9 +107,9 @@ const pageY = (x: number) => H - 0.115 * Math.exp(-Math.pow(Math.abs(x) / 0.2, 1
 // ------------------------------------------------------------------------------------------------ the blackboard: the line the owner chose
 const WIDE = ['十里店南街21号，', '千山风雪，一灯年少'], TALL = ['十里店南街21号，', '千山风雪，', '一灯年少'];
 const adv = (c: string) => ('21'.includes(c) ? 0.52 : 0.92);
-const WRITE = 4.4;                                 // seconds of writing
+const DIVE = 0.55, WRITE = 1.5, READ = 0.55, OPEN = 0.7, LEAD = 0.18;      // seconds: into the book, writing, the line stands, the colours come; dark before the first stroke
 interface ChalkMeta { cell: number; cols: number; rows: number; chars: Record<string, { at: [number, number]; way: [number, number][][]; ink: [number, number][] }> }
-interface Stroke { g: number; way: [number, number][]; len: number; ink: [number, number]; a: number; b: number; ta: number; tb: number }
+interface Stroke { g: number; way: [number, number][]; len: number; ink: [number, number]; ta: number; tb: number }      // ta, tb: from when to when it is written
 
 const PANE_GLSL = /* glsl */`
   uniform float uT; uniform float uDay;
@@ -588,26 +586,16 @@ export class Stage {
   // ------------------------------------------------------------------------------ the blackboard
   private board = new THREE.Scene();
   private meta!: ChalkMeta;
-  private ink: Uint8ClampedArray | null = null;       // the chalk sheet's pixels (the dust starts from them)
-  private inkW = 0;
   private lu = { uT: { value: 0 }, uDay: { value: 0 }, uSun: { value: new THREE.Vector2() } };
   private glyphs: { ch: string; x: number; y: number; s: number; u: { p: { value: number }; gone: { value: number } }; mesh: THREE.Mesh }[] = [];
   private strokes: Stroke[] = [];
   private block = { w: 1, h: 1 };
-  private stick!: THREE.Group;
-  private shade!: THREE.Mesh;
   private dust!: { pts: THREE.Points; pos: Float32Array; vel: Float32Array; life: Float32Array; i: number };
   private motes!: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private tip = new THREE.Vector3();
-  private look = new THREE.Vector3();
-  private sketch: Sketch | null = null;
-  private draw: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> | null = null;
-  private swarm: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
   private hole: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> | null = null;
   private rim: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> | null = null;
 
   private async buildBoard() {
-    const chalkBlob = fetch(this.o.base + 'chalk.webp').then((x) => x.blob());
     const [meta, base, chalk] = await Promise.all([
       fetch(this.o.base + 'chalk.json').then((x) => x.json()) as Promise<ChalkMeta>,
       this.picture('board.webp'), this.picture('chalk.webp', false)]);
@@ -616,15 +604,6 @@ export class Stage {
     this.tex.set('chalk', chalk);
     base.wrapS = base.wrapT = THREE.MirroredRepeatWrapping;
     base.needsUpdate = true;
-    {
-      const im = await createImageBitmap(await chalkBlob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-      const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(im.width, im.height) : Object.assign(document.createElement('canvas'), { width: im.width, height: im.height });
-      const g = c.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
-      g.drawImage(im, 0, 0);
-      this.ink = g.getImageData(0, 0, im.width, im.height).data;
-      this.inkW = im.width;
-      im.close();
-    }
     const S = this.board, u = this.lu;
     S.add(new THREE.AmbientLight(0xcfe0f0, 1.5));
     const dl = new THREE.DirectionalLight(0xffd9a0, 2.4);
@@ -644,23 +623,7 @@ export class Stage {
         }`,
     }));
     S.add(wall);
-    // the chalk
-    const geo = new THREE.CylinderGeometry(0.052, 0.045, 0.74, 14);
-    geo.translate(0, 0.37, 0);
-    const body = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xf7f3e8 }));
-    body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.62, -0.42, 0.66).normalize());
-    this.stick = new THREE.Group();
-    this.stick.add(body);
-    const sg = new THREE.PlaneGeometry(1.0, 0.24);
-    sg.translate(0.42, 0, 0);
-    this.shade = new THREE.Mesh(sg, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, uniforms: { k: { value: 0.5 } },
-      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform float k; varying vec2 vUv; void main() { float a = smoothstep(0.0, 0.5, 0.5 - abs(vUv.y - 0.5)) * smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.35, vUv.x); gl_FragColor = vec4(0.0, 0.0, 0.0, a * k); }',
-    }));
-    this.shade.rotation.z = -0.78;
-    S.add(this.stick, this.shade);
-    {                                                   // dust falling from the tip
+    {                                                   // dust falling from the strokes
       const n = 420, pos = new Float32Array(n * 3).fill(999), life = new Float32Array(n), g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('life', new THREE.BufferAttribute(life, 1));
@@ -734,30 +697,19 @@ export class Stage {
         c.way.forEach((way, k) => {
           let len = 0;
           for (let j = 1; j < way.length; j++) len += Math.hypot(way[j][0] - way[j - 1][0], way[j][1] - way[j - 1][1]);
-          this.strokes.push({ g: n, way, len, ink: c.ink[k], a: 0, b: 0, ta: 0, tb: 0 });
+          this.strokes.push({ g: n, way, len, ink: c.ink[k], ta: 0, tb: 0 });
         });
         x += a;
       }
     });
-    // work: ink and the ways through the air; the hand begins slowly, finds its pace, and takes its time over the last word
-    let at = 0, prev: [number, number] | null = null, pg = -1;
-    for (const s of this.strokes) {
-      const p = this.onBoard(s.g, s.way[0]);
-      if (prev) at += 0.13 + 0.30 * Math.hypot(p[0] - prev[0], p[1] - prev[1]) + (s.g !== pg ? 0.10 : 0);
-      s.a = at;
-      at += s.len + 0.10;
-      s.b = at;
-      prev = this.onBoard(s.g, s.way[s.way.length - 1]);
-      pg = s.g;
+    // the characters one after the other, each begun while the ones before are still being written
+    const n = this.glyphs.length, one = 0.62;
+    for (let g = 0; g < n; g++) {
+      const l = this.strokes.filter((q) => q.g === g), all = l.reduce((a, q) => a + q.len + 0.12, 0);
+      let at = g / Math.max(1, n - 1) * (WRITE - one);
+      for (const q of l) { q.ta = at; at += (q.len + 0.12) / all * one; q.tb = at; }
     }
-    const N = 600, sp = (x: number) => mix(0.42, 1.25, smooth(0.0, 0.42, x)) * mix(1, 0.62, smooth(0.86, 1, x));
-    const cum = [0];
-    for (let i = 1; i <= N; i++) cum.push(cum[i - 1] + sp((i - 0.5) / N));
-    this.workAt = (t: number) => { const f = clamp(t / WRITE) * N, i = Math.min(N - 1, Math.floor(f)); return mix(cum[i], cum[i + 1], f - i) / cum[N] * at; };
-    const inv = (w: number) => { let a = 0, b = WRITE; for (let i = 0; i < 22; i++) { const m2 = (a + b) / 2; if (this.workAt(m2) < w) a = m2; else b = m2; } return a; };
-    for (const s of this.strokes) { s.ta = inv(s.a); s.tb = inv(s.b); }
   }
-  private workAt: (t: number) => number = () => 0;
   private onBoard(g: number, p: [number, number]): [number, number] { const q = this.glyphs[g]; return [q.x + p[0] - 0.5, q.y + 0.5 - p[1]]; }
 
   /** From the page: the campus is in and the visitor wants to go there. */
@@ -767,61 +719,26 @@ export class Stage {
     if (this.mode === 'book') this.setMode('dive');                     // (not there yet, on a slow line: straight to the board)
     await this.boardIn;
     if (!this.strokes.length) { this.post({ t: 'done' }); return; }
-    const wait = this.mode !== 'dive' ? 0 : 0.95 - (performance.now() / 1000 - this.t0);
+    const wait = this.mode !== 'dive' ? 0 : DIVE - (performance.now() / 1000 - this.t0);
     if (wait > 0) await new Promise((r) => setTimeout(r, wait * 1000));
-    const s0 = this.strokes[0], p = this.onBoard(s0.g, s0.way[0]);
-    this.tip.set(p[0], p[1], 0.6);
-    this.look.set(p[0] + 0.5, p[1] - 0.1, 0);
     this.setMode('board');
-    this.post({ t: 'write', from: 0.65, dur: WRITE, strokes: this.strokes.map((s) => [s.ta, s.tb - s.ta]) });
+    this.post({ t: 'write', from: LEAD, strokes: this.strokes.map((s) => [s.ta, s.tb - s.ta]) });
   }
-  /** What the game shows now, as lines (intro.ts makeSketch). */
-  setSketch(s: Sketch) { this.sketch = s; }
-
   private boardFrame(dt: number, t: number) {
-    const tw = t - 0.65, u = this.lu;
-    const T1 = WRITE + 0.75, T2 = T1 + 2.85, T3 = T2 + 1.6;          // the dust rises; the colours come; the end
+    const tw = t - LEAD, u = this.lu, T1 = WRITE + READ, T2 = T1 + OPEN;
     u.uT.value = this.now;
-    u.uDay.value = smooth(0, 1.0, t);
+    u.uDay.value = smooth(0, 0.45, t);
     u.uSun.value.set(-1.2 + t * 0.085, 0.3 - t * 0.012);
-    // writing
-    const w = this.workAt(tw), aim = new THREE.Vector3();
-    let writing = false;
+    // writing, and its dust
+    const P = this.dust, n = P.life.length;
     for (const s of this.strokes) {
-      const f = tw <= 0 ? 0 : clamp((w - s.a) / (s.b - s.a));
+      const f = clamp((tw - s.ta) / (s.tb - s.ta));
       if (f <= 0) continue;
       const g = this.glyphs[s.g].u.p;
       g.value = Math.max(g.value, f >= 1 ? s.ink[1] + (s.ink[1] > 0.999 ? 0.01 : 0) : mix(s.ink[0], s.ink[1], f));
-    }
-    let i = this.strokes.findIndex((s) => w < s.b);
-    if (i < 0) i = this.strokes.length;
-    if (i < this.strokes.length && tw > -0.01) {
-      const s = this.strokes[i];
-      if (w >= s.a) {                                   // on the board
-        const f = (w - s.a) / (s.b - s.a) * (s.way.length - 1), k = Math.min(s.way.length - 2, Math.floor(f));
-        const a = this.onBoard(s.g, s.way[Math.max(0, k)]), b = this.onBoard(s.g, s.way[Math.min(s.way.length - 1, k + 1)]);
-        aim.set(mix(a[0], b[0], f - k), mix(a[1], b[1], f - k), 0.01);
-        writing = true;
-      } else {                                          // through the air to the next stroke
-        const q = this.strokes[Math.max(0, i - 1)], a = this.onBoard(q.g, q.way[q.way.length - 1]), b = this.onBoard(s.g, s.way[0]);
-        const f = smooth(0, 1, (w - q.b) / Math.max(1e-4, s.a - q.b));
-        aim.set(mix(a[0], b[0], f), mix(a[1], b[1], f), 0.01 + Math.sin(f * Math.PI) * Math.min(0.16, 0.05 + 0.2 * Math.hypot(b[0] - a[0], b[1] - a[1])));
-      }
-      this.tip.copy(aim);
-      if (tw < 0.25) this.tip.z += 0.55 * (1 - smooth(-0.7, 0.05, tw));
-    } else if (tw > 0) this.tip.lerp(new THREE.Vector3(this.tip.x + 0.4, this.tip.y - 0.5, 4), Math.min(1, dt * 1.1));     // done: put away
-    else { const s = this.strokes[0], p = this.onBoard(s.g, s.way[0]); this.tip.set(p[0], p[1], 0.01 + 1.6 * (1 - smooth(-0.65, 0, tw))); }
-    this.stick.position.copy(this.tip);
-    this.stick.rotation.z = Math.sin(this.now * 7) * 0.02 + (writing ? Math.sin(this.now * 23) * 0.015 : 0);
-    this.stick.visible = this.tip.z < 3.4;
-    this.shade.position.set(this.tip.x + this.tip.z * 0.4, this.tip.y - this.tip.z * 0.4, 0.006);
-    (this.shade.material as THREE.ShaderMaterial).uniforms.k.value = 0.5 * clamp(1 - this.tip.z / 1.2);
-    this.shade.visible = this.tip.z < 1.2;
-    // its dust
-    const P = this.dust, n = P.life.length;
-    if (writing) for (let k = 0; k < 3; k++) {
-      const j = P.i = (P.i + 1) % n;
-      P.pos.set([this.tip.x + (Math.random() - 0.5) * 0.05, this.tip.y + (Math.random() - 0.5) * 0.05, 0.02 + Math.random() * 0.03], j * 3);
+      if (f >= 1) continue;
+      const q = this.onBoard(s.g, s.way[Math.round(f * (s.way.length - 1))]), j = P.i = (P.i + 1) % n;
+      P.pos.set([q[0] + (Math.random() - 0.5) * 0.05, q[1] + (Math.random() - 0.5) * 0.05, 0.02 + Math.random() * 0.03], j * 3);
       P.vel.set([(Math.random() - 0.45) * 0.35, 0.10 - Math.random() * 0.25, 0.12 + Math.random() * 0.35], j * 3);
       P.life[j] = 0.7 + Math.random() * 0.5;
     }
@@ -835,83 +752,28 @@ export class Stage {
     const px = this.r.domElement.height / (2 * Math.tan(this.cam.fov * Math.PI / 360));
     (P.pts.material as THREE.ShaderMaterial).uniforms.px.value = px;
     this.motes.material.uniforms.px.value = px;
-    // the camera: by the chalk, then back until the whole line is there
+    // the camera: the whole line, a slow drift back and into the straight view
     const fov = 30, half = Math.tan(fov * Math.PI / 360);
     if (this.cam.fov !== fov) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
-    const full = Math.max(this.block.w / 0.84 / (2 * half * this.aspect), this.block.h / 0.46 / (2 * half));
-    const close = Math.min(full, Math.max(3.1 / (2 * half), 3.2 / (2 * half * this.aspect)));
-    const back = smooth(WRITE * 0.30, WRITE + 0.3, tw);
-    const d = Math.exp(mix(Math.log(close), Math.log(full), back)) * (1 - 0.02 * smooth(WRITE, WRITE + 6, tw)) + 1.2 * (1 - smooth(-0.65, 0.5, tw));
-    const hold = 1 - smooth(0.35, 0.95, back);
-    const gx = (this.tip.x + 0.35) * hold, gy = (this.tip.y - 0.05) * hold;
-    if (tw < WRITE) { this.look.x += (gx - this.look.x) * Math.min(1, dt * 4.2); this.look.y += (gy - this.look.y) * Math.min(1, dt * 4.2); }
-    else { this.look.x += (0 - this.look.x) * Math.min(1, dt * 3); this.look.y += (0 - this.look.y) * Math.min(1, dt * 3); }
-    const tilt = 1 - back;
-    this.cam.position.set(this.look.x - d * 0.34 * tilt + Math.sin(this.now * 0.5) * 0.02 * d * tilt, this.look.y - d * 0.13 * tilt, d * mix(0.93, 1, back));
-    this.cam.up.set(0.05 * tilt, 1, 0).normalize();
-    this.cam.lookAt(this.look.x, this.look.y, 0);
-    // the writing becomes a drawing
-    if (tw > T1 && !this.swarm) this.raise();
-    const s = tw - T1, U = 0.65;
-    if (s > 0) {
-      if (!this.said) { this.said = 1; this.post({ t: 'rise' }); }
-      for (const g of this.glyphs) g.u.gone.value = clamp((s - U * (g.x / this.block.w + 0.5)) / 0.7);
-      if (this.swarm) { this.swarm.material.uniforms.s.value = s; this.swarm.material.uniforms.px.value = this.r.domElement.height; this.swarm.visible = s < 5; }
-      if (this.draw) { const q = this.draw.material.uniforms; q.s.value = s; q.uT.value = this.now; q.uDay.value = 1; }
-    }
-    const v = clamp((tw - T2) / (T3 - T2));
-    if (tw > T2 - 0.35 && this.said < 2) { this.said = 2; this.post({ t: 'reveal' }); }
-    for (const m of [this.hole, this.rim]) if (m) { m.visible = v > 0; m.material.uniforms.k.value = v * v * (1.6 - 0.6 * v); m.material.uniforms.uT.value = this.now; }
-    this.veil.material.uniforms.vig.value = 0.62 * smooth(0, 1, t) * (1 - v);
-    this.veil.material.uniforms.dark.value = 1 - smooth(0, 0.7, t);
+    const tilt = 1 - smooth(-0.2, WRITE + 0.2, tw);
+    const d = Math.max(this.block.w / 0.84 / (2 * half * this.aspect), this.block.h / 0.46 / (2 * half)) * (1 - 0.10 * tilt);
+    this.cam.position.set(-d * 0.16 * tilt, -d * 0.07 * tilt, d * mix(0.98, 1, 1 - tilt));
+    this.cam.up.set(0.03 * tilt, 1, 0).normalize();
+    this.cam.lookAt(-0.35 * tilt, 0, 0);
+    // the colours come
+    if (tw > T1 - 0.3 && !this.said) { this.said = true; this.opening(); this.post({ t: 'reveal' }); }
+    const v = clamp((tw - T1) / OPEN);
+    for (const g of this.glyphs) g.u.gone.value = smooth(0, 0.7, v);
+    for (const m of [this.hole, this.rim]) if (m) { m.visible = v > 0; m.material.uniforms.k.value = v * (0.55 + 0.45 * v); m.material.uniforms.uT.value = this.now; }
+    this.veil.material.uniforms.vig.value = 0.62 * smooth(0, 0.6, t) * (1 - v);
+    this.veil.material.uniforms.dark.value = 1 - smooth(0, 0.35, t);
     this.veil.material.uniforms.flash.value = 0;
-    if (tw > T3 + 0.1) { this.setMode('over'); this.post({ t: 'done' }); }
+    if (tw > T2 + 0.05) { this.setMode('over'); this.post({ t: 'done' }); }
   }
-  private said = 0;
+  private said = false;
 
-  /** The chalk of the letters takes off for the drawing: every grain knows where it comes from and where it goes. */
-  private raise() {
-    const sk = this.sketch, to = sk?.points ?? new Float32Array(0), n = Math.max(this.o.low ? 9000 : 26000, 1);
-    const A = new Float32Array(n * 3), B = new Float32Array(n * 3), R = new Float32Array(n * 2), v = new THREE.Vector3(), cell = this.meta.cell;
-    this.cam.updateMatrixWorld();
-    const nt = to.length / 2;
-    let k = 0, guard = 0;
-    while (k < n && guard++ < n * 60) {
-      const g = this.glyphs[Math.floor(Math.random() * this.glyphs.length)], c = this.meta.chars[g.ch].at;
-      const x = Math.random(), y = Math.random();
-      const o = ((Math.floor((c[1] + y) * cell)) * this.inkW + Math.floor((c[0] + x) * cell)) * 4;
-      if (!this.ink || this.ink[o + 1] < 110) continue;
-      v.set(g.x + x - 0.5, g.y + 0.5 - y, 0).project(this.cam);
-      A.set([v.x, v.y, 0], k * 3);
-      if (nt) { const j = Math.floor(Math.random() * nt); B.set([to[j * 2], to[j * 2 + 1], 0], k * 3); } else B.set([(Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, 0], k * 3);
-      R.set([Math.random(), Math.random()], k * 2);
-      k++;
-    }
-    const q = new THREE.BufferGeometry();
-    q.setAttribute('position', new THREE.BufferAttribute(A, 3));
-    q.setAttribute('to', new THREE.BufferAttribute(B, 3));
-    q.setAttribute('rnd', new THREE.BufferAttribute(R, 2));
-    this.swarm = new THREE.Points(q, new THREE.ShaderMaterial({
-      transparent: true, depthTest: false, depthWrite: false, uniforms: { s: { value: 0 }, px: { value: 1 }, asp: { value: this.aspect } },
-      vertexShader: /* glsl */`
-        attribute vec3 to; attribute vec2 rnd; uniform float s, px, asp; varying float a; varying vec3 c;
-        vec2 curl(vec2 p, float t) { return vec2(cos(p.y * 3.1 + t) + 0.6 * cos(p.y * 6.7 - t * 1.3 + p.x * 2.0), -cos(p.x * 2.7 - t * 0.8) - 0.6 * cos(p.x * 5.9 + t + p.y * 2.3)); }
-        void main() {
-          float d = 0.65 * (position.x * 0.5 / 0.84 + 0.5) + rnd.x * 0.28, u = clamp((s - d) / (1.3 + rnd.y * 0.4), 0.0, 1.0), e = u * u * (3.0 - 2.0 * u);
-          vec2 p = mix(position.xy, to.xy, e);
-          float m = sin(u * 3.14159);
-          vec2 q = p * vec2(asp, 1.0);
-          p += m * (curl(q * 1.1 + rnd * 0.5, s * 0.9 + rnd.x * 0.8) * vec2(0.13 / asp, 0.13) + vec2(0.10 * (rnd.x - 0.2) / asp, 0.20 * rnd.y + 0.04));
-          a = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(2.2, 3.2, s)) * (0.55 + 0.45 * rnd.x);
-          c = mix(vec3(0.98, 0.96, 0.89), vec3(1.0, 0.80, 0.46), m * (0.35 + 0.65 * step(0.6, rnd.y)));
-          gl_Position = vec4(p, 0.0, 1.0);
-          gl_PointSize = max(1.2, px * (0.0021 + 0.0016 * rnd.y) * (1.0 + 0.9 * m));
-        }`,
-      fragmentShader: 'varying float a; varying vec3 c; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(c, smoothstep(1.0, 0.25, d) * a); }',
-    }));
-    this.swarm.frustumCulled = false;
-    this.swarm.renderOrder = 20;
-    this.flat.add(this.swarm);
+  /** The board opens on the game: holes in this canvas, with a wet, uneven rim; the game is drawn behind it. */
+  private opening() {
     const quad = (o: THREE.ShaderMaterialParameters, order: number) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false,
         vertexShader: 'varying vec2 v; void main() { v = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }', ...o }));
@@ -920,29 +782,6 @@ export class Stage {
       this.flat.add(m);
       return m;
     };
-    if (sk) {
-      const t = new THREE.Texture(sk.image as unknown as HTMLImageElement);
-      t.flipY = false;
-      t.colorSpace = THREE.NoColorSpace;
-      t.minFilter = THREE.LinearFilter;
-      t.generateMipmaps = false;
-      t.needsUpdate = true;
-      this.tex.set('sketch', t);
-      this.draw = quad({
-        uniforms: { map: { value: t }, s: { value: 0 }, asp: { value: this.aspect }, uT: { value: 0 }, uDay: { value: 1 } },
-        fragmentShader: `uniform sampler2D map; uniform float s, asp; varying vec2 v; ${LIGHT_GLSL}
-          void main() {
-            vec2 q = texture2D(map, v * 0.5 + 0.5).rg, p = v * vec2(asp, 1.0);
-            float g = vn(p * 210.0) * 0.6 + vn(p * 90.0) * 0.4, th = fbm(p * 2.2);
-            float on = smoothstep(0.0, 0.6, s - 1.1 - 0.8 * (v.x * 0.5 + 0.5) - 0.35 * th);
-            vec2 r = vec2(p.x * 0.80 + p.y * 0.60, p.y * 0.80 - p.x * 0.60);                       // laid on with the side of the chalk, slanting
-            float h = vn(vec2(r.x * 7.0, r.y * 95.0)) * 0.55 + vn(vec2(r.x * 16.0, r.y * 230.0)) * 0.45;
-            float a = q.r * (0.45 + 0.75 * g) + q.g * q.g * 0.40 * smoothstep(0.30, 0.95, h * 0.62 + g * 0.42);
-            gl_FragColor = vec4(vec3(0.97, 0.955, 0.90), clamp(a, 0.0, 0.96) * on);
-          }`,
-      }, 15) as typeof this.draw;
-    }
-    // the colours: holes in this canvas, with a wet, uneven rim; the game is drawn behind it
     const FRONT = `uniform float k, asp, uT; varying vec2 v;
       float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
@@ -965,10 +804,10 @@ export class Stage {
     const t = n - this.t0;
     this.r.setClearColor(0x000000, 1);
     if (this.mode === 'book' || this.mode === 'dive') {
-      const open = this.mode === 'dive' ? Math.pow(clamp(t / 0.95), 2.2) : 0;
+      const open = this.mode === 'dive' ? Math.pow(clamp(t / DIVE), 2.2) : 0;
       this.bookFrame(dt, open);
       const v = this.veil.material.uniforms;
-      v.dark.value = this.mode === 'dive' ? smooth(0.42, 0.92, t) : 1 - smooth(0, 1.4, t);
+      v.dark.value = this.mode === 'dive' ? smooth(DIVE * 0.4, DIVE * 0.96, t) : 1 - smooth(0, 1.4, t);
       v.vig.value = 0.8;
       this.r.clear();
       this.r.render(this.book, this.cam);

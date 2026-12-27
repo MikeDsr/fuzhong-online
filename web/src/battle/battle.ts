@@ -9,6 +9,7 @@ import { HAIRS, HAIR_COLORS, type Gender, type Look } from '../profile';
 import { Bots } from './bots';
 import { Cast } from './cast';
 import { HEALS, LEVELS, NAMES, RULES, THROWS, WEAPONS, ZONE, itemName, type HealId, type ItemKey, type Level, type ThrowId } from './data';
+import type { Door } from '../world';
 import { Figures } from './figures';
 import { Fx } from './fx';
 import { Hud, type HudState } from './hud';
@@ -62,7 +63,7 @@ class Battle implements ClubGame {
   private marks: Mark[] = [];
   private watchId = -1; private endT = -1; private shown = false; private heads = 0; private hot = false; private hotT = 0; private doorName = '';
   private rise = 0;                                  // the view still comes up after the landing
-  private baseFov: number; private before: { pos: THREE.Vector3; yaw: number; pitch: number; fp: boolean; doors: number[]; shadow: boolean };
+  private baseFov: number; private baseNear: number; private before: { pos: THREE.Vector3; yaw: number; pitch: number; fp: boolean; doors: number[]; shadow: boolean };
   private off: (() => void)[] = [];
 
   constructor(private ctx: ClubContext) {
@@ -70,7 +71,7 @@ class Battle implements ClubGame {
     this.playerPos = p.pos;
     this.light = ctx.tier.tier === 'low' || ctx.touch;
     this.fp = p.firstPerson;
-    this.baseFov = ctx.camera.fov;
+    this.baseFov = ctx.camera.fov; this.baseNear = ctx.camera.near;
     this.before = { pos: p.pos.clone(), yaw: p.yaw, pitch: p.pitch, fp: p.firstPerson, doors: ctx.world.doors.map((d) => d.target), shadow: p.shadow.visible };
     document.body.classList.add('at-battle');
     this.hud = new Hud(ctx.touch, {
@@ -155,7 +156,7 @@ class Battle implements ClubGame {
     let there = false;
     const t0 = performance.now();
     void ctx.insides.then(() => { there = true; });
-    while (!there) { await new Promise((r) => setTimeout(r, 120)); if (this.done) return; const s = (performance.now() - t0) / 1000; hud.load('正在布置教学楼、餐厅、体育馆和公寓…', 0.05 + 0.5 * (1 - Math.exp(-s / 12))); }
+    while (!there) { await new Promise((r) => setTimeout(r, 120)); if (this.done) return; const s = (performance.now() - t0) / 1000; hud.load('正在布置各栋楼的室内…', 0.05 + 0.5 * (1 - Math.exp(-s / 12))); }
     if (ctx.world.failed.size) throw new Error('without insides: ' + [...ctx.world.failed]);      // (behind the doors would be holes)
     hud.load('正在发水枪…', 0.6);
     this.nav = await BattleNav.load(ctx.nav, ctx.file);
@@ -181,7 +182,7 @@ class Battle implements ClubGame {
     this.mate = null;
     if (duo) { const m = this.mateLook ?? { name: names[0], look: randomLook() }; this.mate = sim.add(m.name, true, m.look); names.splice(names.indexOf(m.name), 1); }
     for (let i = sim.fighters.length; i < RULES.players; i++) sim.add(names[i % names.length], true, randomLook());
-    sim.hurt = { easy: 0.55, normal: 0.8, hard: 1 }[this.level];
+    sim.hurt = LEVELS[this.level].hurt;
     this.warming = true;                                                      // (from here on its things must be drawn once)
     await ctx.breathe();
     if (this.done) return;                                                    // (left meanwhile: nothing to clear away yet)
@@ -205,7 +206,7 @@ class Battle implements ClubGame {
     sim.door = (x, y, z) => { for (const d of ctx.world.doors) if (d.target < 0.5 && Math.abs(d.center.x - x) < 1.3 && Math.abs(d.center.z - z) < 1.3 && Math.abs(d.center.y - y - 1) < 1.6) d.target = 1; };
     ctx.world.doors.forEach((d, i) => { d.target = this.before.doors[i] ?? 0; });
     this.phase = 'plane'; this.endT = -1; this.shown = false; this.landed0 = false; this.score = null; this.watchId = -1; this.heads = 0; this.marks = []; this.bans.clear(); this.near = []; this.held = false; this.aimHeld = null; this.run = 0;
-    this.kickP = this.kickY = this.owed = 0; this.dist = 20;
+    this.kickP = this.kickY = this.owed = this.owedY = 0; this.dist = 20;
     ctx.player.shadow.visible = false; ctx.player.vel.set(0, 0, 0); if (ctx.player.seat) ctx.player.stand();
     ctx.player.yaw = sim.plane.yaw; ctx.player.pitch = -0.32;
     this.hud.clear();
@@ -432,11 +433,12 @@ class Battle implements ClubGame {
     P.yaw = wrap(P.yaw + dx); P.pitch = clamp(P.pitch + dy, -1.35, 1.25);
     // just landed: still looking down at the ground from the air, so the view comes up by itself (until one looks around)
     if (this.phase !== 'ground') this.rise = 1; else if (this.rise > 0) { this.rise = Math.abs(dy) > 0.004 ? 0 : this.rise - dt; if (P.pitch < -0.1) P.pitch += (-0.1 - P.pitch) * Math.min(1, dt * 5); }
+    if (dx) this.owedY = Math.sign(this.owedY) * Math.max(0, Math.abs(this.owedY) - Math.max(0, -dx * Math.sign(this.owedY)));
     if (dy < 0) this.owed = Math.max(0, this.owed + dy);                         // (pulled down by hand: that much less comes back by itself)
     // the kick arrives over a few hundredths of a second, most of it comes back once one stops
     const g = sim.gun(me), w = g ? WEAPONS[g.id] : null, k = Math.min(1, dt * 30), up = this.kickP * k, sd = this.kickY * k;
     this.kickP -= up; this.kickY -= sd; P.pitch = Math.min(1.25, P.pitch + up); P.yaw = wrap(P.yaw + sd);
-    if (w && sim.time - me.shotT > Math.max(0.09, 60 / w.rpm * 0.8) && this.owed > 0) { const b = this.owed * Math.min(1, dt * w.settle); this.owed -= b; P.pitch -= b; }
+    if (w && sim.time - me.shotT > clamp(60 / w.rpm * 0.8, 0.09, 0.2) && (this.owed > 0 || this.owedY)) { const q = Math.min(1, dt * w.settle), b = this.owed * q, y = this.owedY * q; this.owed -= b; P.pitch -= b; this.owedY -= y; P.yaw = wrap(P.yaw - y); }
     me.yaw = P.yaw; me.pitch = P.pitch;
 
     // ---- the way
@@ -444,7 +446,7 @@ class Battle implements ClubGame {
     else if (me.state === 'dive' || me.state === 'glide') this.air(dt, fr);
     else if (me.state === 'ground') { this.landed0 = true; this.walk(dt, fr); } else if (me.state === 'down') this.crawl(dt, fr);
     this.jump = false;
-    sim.update(dt); this.bots.update(dt, this.light ? 1 : 1.5);
+    sim.update(dt); this.bots.update(dt, this.light ? 1 : 1.5); this.lanes();
     if (me.state !== 'ground' && me.state !== 'down' && me.state !== 'out') P.pos.set(me.x, me.y, me.z);
     if (this.phase !== 'end' && this.phase !== 'watch') this.phase = me.state === 'plane' ? 'plane' : me.state === 'ground' || me.state === 'down' || me.state === 'out' ? 'ground' : 'air';
     for (const m of this.marks) m.t += dt;
@@ -459,6 +461,18 @@ class Battle implements ClubGame {
     this.act = this.door = false;                                               // (only now: reachFor() needs them)
     this.draw(dt, dx + sd, dy + up);
   }
+
+  /** The gates in the 图书馆 let everybody through (annex.ts turnGates knows only the player). */
+  private lanes() {
+    const l = this.gates ??= this.ctx.world.doors.filter((d) => d.label === '闸机');
+    if (!l.length) return;
+    const c = l[0].center;
+    for (const f of this.sim.fighters) {
+      if (!f.bot || f.state !== 'ground' || Math.abs(f.x - c.x) > 1.7 || Math.abs(f.y - c.y) > 1.8) continue;
+      for (const d of l) if (Math.abs(f.z - d.center.z) < 0.75) d.target = 1;
+    }
+  }
+  private gates: Door[] | null = null;
 
   private fly() {
     const { sim, me } = this;
@@ -571,9 +585,19 @@ class Battle implements ClubGame {
     this.dist = d < this.dist ? d : this.dist + (d - this.dist) * Math.min(1, dt * 7);
     C.position.set(ox - this.dir.x * this.dist, oy - this.dir.y * this.dist, oz - this.dir.z * this.dist);
     C.quaternion.setFromEuler(this.e.set(pit, yaw, this.flinch * 0.01 * (Math.sin(this.sway * 40) > 0 ? 1 : -1), 'YXZ'));
-    if (Math.abs(C.fov - this.fov) > 0.01) { C.fov = this.fov; C.updateProjectionMatrix(); }
+    // close beside a wall the corners of the picture would reach through it into the next room: the picture then starts nearer
+    const near = me.state === 'ground' && this.tight(C.position) ? Math.min(this.baseNear, 0.08) : this.baseNear;
+    if (Math.abs(C.fov - this.fov) > 0.01 || C.near !== near) { C.fov = this.fov; C.near = near; C.updateProjectionMatrix(); }
     C.updateMatrixWorld();
     this.sound.ears(C.position.x, C.position.y, C.position.z, yaw);
+  }
+  private tight(c: THREE.Vector3) {
+    const { dir, right, cast } = this;
+    for (const k of [1, -1]) for (const f of [0, 0.7]) {
+      const x = right.x * k + dir.x * f, z = right.z * k + dir.z * f, l = Math.hypot(x, z);
+      if (cast.first(c.x, c.y, c.z, x / l, 0, z / l, 0.6)) return true;
+    }
+    return false;
   }
   private eyes = 0;
 
@@ -587,16 +611,33 @@ class Battle implements ClubGame {
     if (!pull && (this.hotT -= dt) > 0) return;
     const start = this.dist * 0.9 + 0.3;                                       // (not what stands between the camera and oneself)
     const sx = c.x + d.x * start, sy = c.y + d.y * start, sz = c.z + d.z * start;
-    const wall = this.cast.first(sx, sy, sz, d.x, d.y, d.z, 260), wd = wall ? wall.d : 260, body = sim.body(sx, sy, sz, d.x, d.y, d.z, wd, me.id);
-    this.hotT = 0.1; this.hot = !!body && body.d < 150;
-    if (!pull || !w) return;
-    const far = Math.max(2.5, body ? body.d : wd);
+    const wall = this.cast.first(sx, sy, sz, d.x, d.y, d.z, 260), wd = wall ? wall.d : 260, body = sim.body(sx, sy, sz, d.x, d.y, d.z, wd, me.id, w?.size);
+    this.hotT = 0.1; this.hot = !!body && body.d < 200;
+    if (!w) { this.stop.set(0, 0, 0); return; }
+    // How far off the water shall meet the middle of the view: at whoever is there; at somebody close beside it, too (one aims ahead of them
+    // when they run: with the wall far behind them taken instead, it went past above and beside them); else at what stands behind.
+    let far = body ? body.d : wd;
+    if (!body) {
+      let near = 1e9;
+      for (const f of sim.fighters) {
+        if (f.team === me.team || (f.state !== 'ground' && f.state !== 'down')) continue;
+        const x = f.x - sx, y = f.y + 1.05 - f.crouch * CROUCH - sy, z = f.z - sz, t = x * d.x + y * d.y + z * d.z;
+        if (t < 2 || t > wd + 1) continue;
+        const off = Math.sqrt(Math.max(0, x * x + y * y + z * z - t * t));
+        if (off < 0.9 + f.speed * (t / w.speed + 0.12) + t * 0.012 && off < near) { near = off; far = t; }
+      }
+    }
+    far = Math.max(2.5, far);
     this.aimAt.set(sx + d.x * far, sy + d.y * far, sz + d.z * far);
     // from the nozzle; or from the shoulder, when the nozzle is behind a wall
     const p = this.pivot, n = this.v;
     if (this.eyes > 0.6) n.copy(c).addScaledVector(d, 0.35).addScaledVector(this.right, 0.07 * (1 - me.ads)).setY(c.y + d.y * 0.35 - 0.06); else n.copy(this.figures.anims[me.id].M.nozzle);
     if (n.distanceTo(p) > 1.6 || !this.cast.clear(p.x, p.y - 0.1, p.z, n.x, n.y, n.z)) n.set(p.x, p.y - 0.08, p.z);
     let ax = this.aimAt.x - n.x, ay = this.aimAt.y - n.y, az = this.aimAt.z - n.z; const l = Math.hypot(ax, ay, az);
+    // something in the way that the eye sees past (a sill, a corner beside the shoulder): shown where the water would end
+    const bar = l > 1 ? this.cast.first(n.x, n.y, n.z, ax / l, ay / l, az / l, l - 0.5) : null;
+    if (bar && bar.d < l * 0.75) this.stop.set(bar.x, bar.y, bar.z); else this.stop.set(0, 0, 0);
+    if (!pull) return;
     // sighted in: out to a good distance for the gun the water comes down where the middle of the view is, beyond that one aims higher
     const zero = Math.min(l, w.near * 1.6) / w.speed; ay += 0.5 * w.drop * zero * zero * l / Math.min(l, w.near * 1.6);
     { const q = Math.hypot(ax, ay, az); ax /= q; ay /= q; az /= q; }
@@ -607,12 +648,13 @@ class Battle implements ClubGame {
     // the kick: up, and to the side it likes, a little less when crouched or on the sights of a scope
     const calm = (1 - 0.28 * me.crouch) * (g!.scope > 1 && me.ads > 0.5 ? 0.62 : 1) * (me.ads > 0.5 ? 1 : 0.85);
     const run = Math.min(1, me.bloom / (w.bloomMax || 1)), u = w.kick * calm * (0.8 + Math.random() * 0.4);
-    this.kickP += u; this.owed = Math.min(0.2, this.owed + u * 0.72);
-    this.drift = clamp(this.drift + (Math.random() - 0.5) * 0.9, -1, 1); this.kickY += w.side * calm * (this.drift * (0.5 + run) + (Math.random() - 0.5) * 0.6);
+    this.kickP += u; this.owed = Math.min(0.2, this.owed + u * (w.auto ? 0.72 : 1));             // (single shots: the sight is back on them for the next one)
+    this.drift = clamp(this.drift + (Math.random() - 0.5) * 0.9, -1, 1); const sd = w.side * calm * (this.drift * (0.5 + run) + (Math.random() - 0.5) * 0.6); this.kickY += sd; if (!w.auto) this.owedY += sd;
     this.gun.kick(w.kick);
     if (w.kick > 0.04) this.shake = Math.max(this.shake, 0.22);
   }
-  private drift = 0;
+  private drift = 0; private owedY = 0;
+  private stop = new THREE.Vector3();                                           // where the water would end too early; 0: nowhere
 
   // ---- what lies near by, doors
   private reachFor(dt: number) {
@@ -666,8 +708,15 @@ class Battle implements ClubGame {
     if (this.phase === 'air') { const h = this.cast.first(me.x, me.y + 1, me.z, 0, -1, 0, 200); height = h ? h.d - 1 : me.y; }
     const v = this.phase === 'watch' && this.watchId >= 0 ? sim.fighters[this.watchId] : me;
     this.hud.update(dt, { me, view: v, sim, yaw: ctx.player.yaw, phase: this.phase, near: ground ? this.near : [], prompt, act: this.phase === 'plane' ? (sim.plane.s < 45 ? '' : '跳伞') : me.state === 'dive' ? '开伞' : aid ? me.help >= 0 ? '停下' : '擦干队友' : ground && this.near.length ? '拾取' : '', door: ground ? this.doorName : '',
-      gap: Math.max(3, Math.tan(spread) / Math.tan(THREE.MathUtils.degToRad(C.fov / 2)) * H / 2), cross: ground && !!g && !mag && !(me.ads > 0.6 && !(g && WEAPONS[g.id].pellets > 1)) && this.run < 0.6 && !this.aimHeld && !me.heal, hot: this.hot, scope: mag, height, throwId: this.aimHeld, outside: ground || me.state === 'down' ? Math.max(0, out) : 0, mate });
+      gap: Math.max(3, Math.tan(spread) / Math.tan(THREE.MathUtils.degToRad(C.fov / 2)) * H / 2), cross: ground && !!g && !mag && !(me.ads > 0.6 && !(g && WEAPONS[g.id].pellets > 1)) && this.run < 0.6 && !this.aimHeld && !me.heal, hot: this.hot, stop: ground && !!g && !mag && this.run < 0.6 && !this.aimHeld && !me.heal ? this.stopAt(H) : null, scope: mag, height, throwId: this.aimHeld, outside: ground || me.state === 'down' ? Math.max(0, out) : 0, mate });
     if (mate) this.tag(mate, H);
+  }
+
+  /** Where on the screen the water would end too early, if that is not where one aims. */
+  private stopAt(H: number): [number, number] | null {
+    if (this.stop.lengthSq() < 1e-6) return null;
+    const C = this.ctx.camera, v = this.v.copy(this.stop).project(C), x = v.x * C.aspect * H / 2, y = -v.y * H / 2;
+    return v.z > 1 || Math.hypot(x, y) < H * 0.045 ? null : [C.aspect * H / 2 + x, H / 2 + y];
   }
 
   /** The other one's name over their head, also through walls. */
@@ -728,7 +777,7 @@ class Battle implements ClubGame {
     document.body.classList.remove('at-battle');
     Figures.release(P.avatar); P.avatar.group.visible = true;
     P.pos.copy(b.pos); P.onGround = true; P.vel.set(0, 0, 0); P.yaw = b.yaw; P.pitch = b.pitch; P.firstPerson = b.fp; P.shadow.visible = b.shadow;
-    C.layers.disable(1); C.fov = this.baseFov; C.updateProjectionMatrix();
+    C.layers.disable(1); C.fov = this.baseFov; C.near = this.baseNear; C.updateProjectionMatrix();
     ctx.world.doors.forEach((d, i) => { if (b.doors[i] !== undefined) d.target = b.doors[i]; });
     ctx.crowd.hide(false);
     ctx.mouse(false);

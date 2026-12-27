@@ -4,6 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { splitter } from './annex';
 import { chunkMeshes } from './chunk';
 import { breather, pause, settle } from './pace';
 import { PERF_OFF } from './perf';
@@ -24,10 +25,13 @@ export interface Collider {
   solid?: boolean;  // furniture the camera stays out of too (the dormitory's loft beds stand at its height)
   ball?: number[];  // player.ts nearby(): where it is and how large
   off?: boolean;    // not there for now (dorm.ts: the storeys one is not on)
+  soft?: boolean;   // a door's leaf that swings through the player: lets the player through, instead of pushing them aside
 }
 
 /** A classroom chair one can sit on (bake.json chairs): seat centre on the floor (three), the way it faces. */
-export interface Seat { p: THREE.Vector3; facing: number; room: THREE.Object3D; piano?: boolean }
+export interface Seat { p: THREE.Vector3; facing: number; room: THREE.Object3D; piano?: boolean;
+  /** In a long closed row (科技馆): taken from the aisle by looking at it. The part's walls, so that nobody sits down through one. */
+  walls?: THREE.Mesh }
 
 export interface Door {
   obj: THREE.Object3D;
@@ -37,6 +41,8 @@ export interface Door {
   target: number;
   center: THREE.Vector3;
   label: string;
+  /** One of many in a narrow corridor: E takes the one looked at, alone. */
+  close?: boolean;
   group: string; // leaves of one door share it (door_x_0, door_x_1 -> door_x)
   parts?: { batch: THREE.BatchedMesh; id: number; mesh: THREE.Object3D }[]; // drawn in a batch (batchDoors)
 }
@@ -361,7 +367,8 @@ export class World {
     const furn = furniture ? staticGeos.filter((g) => g.userData.vbaked) : [];
     // (all of it in small steps with pauses between them, the search trees in a worker: the opening's button and the
     // first steps at the gate stay smooth, owner 2026-12-22)
-    this.colliders.push({ mesh: await this.mergeColliderSoft(staticGeos.filter((g) => !furn.includes(g))), static: true });
+    const walls = await this.mergeColliderSoft(staticGeos.filter((g) => !furn.includes(g)));
+    this.colliders.push({ mesh: walls, static: true });
     if (furn.length) this.colliders.push({ mesh: await this.mergeColliderSoft(furn), furniture: true });
     root.userData.frame = meta.frame;
     const first = this.doors.length;
@@ -369,7 +376,9 @@ export class World {
     await pause();
     if (!PERF_OFF) this.batchDoors(root, this.doors.slice(first));
     await pause();
-    if (!PERF_OFF) await chunkMeshes(root, 24, 4, 20000);                 // (performance: by place and floor, pieces out of view skipped)
+    const split = splitter(dir, meta.frame);
+    if (split) await chunkMeshes(root, 24, 4, 1, split);                  // (by storey: only the one the player is on is drawn, annex.ts)
+    else if (!PERF_OFF) await chunkMeshes(root, 24, 4, 20000);                 // (performance: by place and floor, pieces out of view skipped)
     // piano benches (bake.json pianos: Blender x, y, z of the floor, the way the pianist faces): sit and play
     for (const c of (meta.pianos ?? []) as number[][]) {
       const dir = new THREE.Vector3(Math.cos(c[3]), 0, -Math.sin(c[3]));
@@ -377,13 +386,13 @@ export class World {
     }
     for (const c of (meta.seats ?? []) as number[][]) {                 // canteen seats: x, y, floor z, facing (Blender)
       const d = new THREE.Vector3(Math.cos(c[3]), 0, -Math.sin(c[3]));
-      this.seats.push({ p: new THREE.Vector3(c[0], c[2], -c[1]), facing: Math.atan2(-d.x, -d.z), room: root });
+      this.seats.push({ p: new THREE.Vector3(c[0], c[2], -c[1]), facing: Math.atan2(-d.x, -d.z), room: root, walls: dir.endsWith('kjg_in') ? walls : undefined });
     }
     await this.upload(root);
     void this.lods?.add(root);
     still(root);
     this.scene.add(root);
-    if (meta.frame) portals.hall(meta.frame);                             // (what its windows do not show is not drawn)
+    if (meta.frame?.holes) portals.hall(meta.frame);                             // (what its windows do not show is not drawn)
     return root;
   }
 
@@ -806,7 +815,8 @@ export class World {
       const box = new THREE.Box3().setFromObject(node);
       const n = node.name;
       const label = n.startsWith('door_teach') || n.startsWith('door_canteen') || /^door_dorm\d/.test(n) ? '玻璃门'
-        : n.startsWith('door_dorm') ? '寝室门'
+        : n.startsWith('door_dorm') ? '寝室门' : n.startsWith('door_lib_gate') ? '闸机'
+        : n.startsWith('door_lib_roof') ? '楼顶门' : n.startsWith('door_lib') || /^door_kjg_[a-z]/.test(n) ? '玻璃门' : n.startsWith('door_kjg') ? '房门'
         : n.startsWith('door_tin_stair') || n.startsWith('door_tin_es') || /^door_tin_w[0-3]_/.test(n) ? '防火门'
         : n.startsWith('door_tin_wcs') ? '隔间门' : n.startsWith('door_tin_roof') ? '楼顶门' : n.startsWith('door_tin_east') ? '铁门'
         : n.startsWith('door_tin') ? '教室门' : n.startsWith('door_gym') ? '体育馆门' : '铁门';
@@ -814,7 +824,7 @@ export class World {
       const open = label === '防火门' ? 1 : 0;
       this.doors.push({
         obj: node, base: node.quaternion.clone(), swing: THREE.MathUtils.degToRad(swingDeg),
-        t: 0, target: open, center: box.getCenter(new THREE.Vector3()), label, group: n.replace(/_\d+$/, ''),
+        t: 0, target: open, center: box.getCenter(new THREE.Vector3()), label, close: label === '寝室门' || label === '房门', group: n.replace(/_\d+$/, ''),
       });
     }
   }
@@ -888,6 +898,7 @@ export class World {
   update(dt: number) {
     for (const d of this.doors) {
       if (d.t === d.target) continue;
+      this.swinging.add(d);
       const step = dt * 1.4;
       d.t = d.target > d.t ? Math.min(d.target, d.t + step) : Math.max(d.target, d.t - step);
       const e = d.t * d.t * (3 - 2 * d.t); // smoothstep
@@ -901,18 +912,42 @@ export class World {
       const box = new THREE.Box3().setFromObject(d.obj);
       box.getCenter(d.center);
     }
+    for (const d of this.swinging) if (!this.leafBy(d) && d.t === d.target) this.swinging.delete(d);
+  }
+
+  /** Who walks here (main.ts: the player's place): a leaf that comes to them swings through them, and is solid again once they are clear of it. */
+  body: THREE.Vector3 | null = null;
+  private swinging = new Set<Door>();
+  private leaves = new WeakMap<Door, Collider[]>();
+  private inv = new THREE.Matrix4();
+  private at = new THREE.Vector3();
+  private leafBy(d: Door) {
+    const p = this.body;
+    if (!p) return false;
+    let l = this.leaves.get(d), any = false;
+    if (!l) this.leaves.set(d, l = this.colliders.filter((c) => { for (let o: THREE.Object3D | null = c.mesh; o; o = o.parent) if (o === d.obj) return true; return false; }));
+    for (const c of l) {
+      const g = c.mesh.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      // (a leaf only turns about the upright: in its own frame it is a box, and the player an upright post)
+      const b = g.boundingBox!, q = this.at.copy(p).applyMatrix4(this.inv.copy(c.mesh.matrixWorld).invert());
+      const away = Math.hypot(Math.max(b.min.x - q.x, 0, q.x - b.max.x), Math.max(b.min.z - q.z, 0, q.z - b.max.z));
+      c.soft = q.y < b.max.y && q.y + 1.75 > b.min.y && away < (d.t === d.target ? 0.3 : 0.42);
+      any ||= c.soft;
+    }
+    return any;
   }
 
   private seatsBy: Seat[] = [];
   private seatsAt = new THREE.Vector3(Infinity, 0, 0);
   private seatsOf = -1;
-  /** The nearest free chair within reach of p (classrooms whose furniture is shown). */
-  seatNear(p: THREE.Vector3, reach = 0.95): Seat | null {
+  /** The nearest free chair within reach of p (classrooms whose furniture is shown); else, in a long row, the one looked at. */
+  seatNear(p: THREE.Vector3, facing: number, reach = 0.95): Seat | null {
     let best: Seat | null = null, bd = reach;
-    // (thousands of seats: the ones within 4 m, looked up anew every 2 m)
+    // (thousands of seats: the ones within 5.5 m, looked up anew every 2 m)
     if (this.seatsOf !== this.seats.length || !(this.seatsAt.distanceToSquared(p) < 4)) {
       this.seatsOf = this.seats.length; this.seatsAt.copy(p);
-      this.seatsBy = this.seats.filter((s) => Math.abs(s.p.x - p.x) < 4 && Math.abs(s.p.z - p.z) < 4);
+      this.seatsBy = this.seats.filter((s) => Math.abs(s.p.x - p.x) < 5.5 && Math.abs(s.p.z - p.z) < 5.5);
     }
     for (const s of this.seatsBy) {
       const dx = s.p.x - p.x;
@@ -920,7 +955,28 @@ export class World {
       const d = Math.hypot(dx, s.p.z - p.z);
       if (d < bd) { bd = d; best = s; }
     }
+    if (best) return best;
+    const fx = -Math.sin(facing), fz = -Math.cos(facing);
+    let score = 0.5;                                    // (metres beside the line of sight; a farther one counts a little less)
+    for (const s of this.seatsBy) {
+      if (!s.walls || Math.abs(s.p.y - p.y) > 0.6 || !s.room.visible) continue;
+      const dx = s.p.x - p.x, dz = s.p.z - p.z, along = dx * fx + dz * fz;
+      if (along < 0.5 || along > 3.4) continue;
+      const v = Math.abs(dx * fz - dz * fx) + along * 0.05;
+      if (v < score && !this.wallBetween(s.walls, p, s.p)) { score = v; best = s; }
+    }
     return best;
+  }
+
+  private sightRay = new THREE.Ray();
+  /** Does a wall of the part stand between the two places (at the height of the eyes of one who sits)? */
+  private wallBetween(walls: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) {
+    const r = this.sightRay, y = Math.max(a.y, b.y) + 1.3;
+    r.origin.set(a.x, y, a.z);
+    r.direction.set(b.x - a.x, 0, b.z - a.z);
+    const far = r.direction.length();
+    r.direction.divideScalar(far);
+    return !!(walls.geometry as unknown as { boundsTree: MeshBVH }).boundsTree.raycastFirst(r, THREE.DoubleSide, 0, far);
   }
 
   /** Does a door whose name starts with prefix stand open? */
@@ -931,7 +987,7 @@ export class World {
   toggleDoorsNear(p: THREE.Vector3, facing: number, radius = 2.4) {
     const one = this.doorNear(p, facing, radius);
     if (!one) return false;
-    if (one.label === '寝室门') { one.target = one.target < 0.5 ? 1 : 0; return true; }
+    if (one.close) { one.target = one.target < 0.5 ? 1 : 0; return true; }
     const near = this.doors.filter((d) => this.opens(d) && d.center.distanceTo(p) < radius);
     const open = near[0].target < 0.5;
     const groups = new Set(near.map((d) => d.group));
@@ -944,15 +1000,18 @@ export class World {
   gymIn = false;
   teachIn = false;
   canteenIn = false;
+  libraryIn = false;
+  kjgIn = false;
   /** Insides that could not be downloaded, also after trying again (main.ts interiors: 'teach_in' ...). */
   failed = new Set<string>();
   /** The part a street door waits for; null: it opens. */
   private waitsFor(d: Door) {
     const n = d.obj.name;
     return !this.teachIn && n.startsWith('door_teach') ? 'teach_in' : !this.canteenIn && n.startsWith('door_canteen') ? 'canteen_in'
-      : !this.dormIn && n.startsWith('door_dorm') ? 'dorm_in' : !this.gymIn && n.startsWith('door_gym') ? 'gym_in' : null;
+      : !this.dormIn && n.startsWith('door_dorm') ? 'dorm_in' : !this.gymIn && n.startsWith('door_gym') ? 'gym_in'
+      : !this.libraryIn && n.startsWith('door_lib') ? 'library_in' : !this.kjgIn && n.startsWith('door_kjg') ? 'kjg_in' : null;
   }
-  private opens(d: Door) { return d.label !== '寝室门' && !this.waitsFor(d); }
+  private opens(d: Door) { return !d.close && d.label !== '闸机' && !this.waitsFor(d); }
 
   /**
    * The 教学楼's small side door (teach_old.EDOOR_Y): its leaf comes with the inside, until then the doorway was an open hole into
@@ -974,21 +1033,21 @@ export class World {
 
   /** A door by p that stays shut because its inside is not there yet: what to say (main.ts shows it; owner 2026-12-24: 有些门打不开). */
   waiting(p: THREE.Vector3, radius = 2.4) {
-    if (this.dormIn && this.gymIn && this.teachIn && this.canteenIn) return null;
-    const d = this.doors.find((d) => d.label !== '寝室门' && !this.opens(d) && d.center.distanceTo(p) < radius);
+    if (this.dormIn && this.gymIn && this.teachIn && this.canteenIn && this.libraryIn && this.kjgIn) return null;
+    const d = this.doors.find((d) => !d.close && d.label !== '闸机' && !this.opens(d) && d.center.distanceTo(p) < radius);
     const side = !d && !this.teachIn && Math.hypot(p.x - 12.7, p.y - 1.5, p.z + 102.45) < radius;
     if (!d && !side) return null;
     return `${d?.label ?? '小门'}：${this.failed.has(d ? this.waitsFor(d)! : 'teach_in') ? '里面没有下载成功，请刷新页面再进' : '里面还在布置，请稍等一下'}`;
   }
 
-  /** facing: the dormitory's doors stand close together on both sides of a narrow corridor: there the one looked at. */
+  /** facing: the dormitory's and the 科技馆's room doors stand close together on both sides of a narrow corridor: there the one looked at. */
   doorNear(p: THREE.Vector3, facing: number, radius = 2.4) {
     const first = this.doors.find((d) => this.opens(d) && d.center.distanceTo(p) < radius);
     if (first) return first;
     const x = p.x - Math.sin(facing) * 0.7, z = p.z - Math.cos(facing) * 0.7;
     let best: Door | null = null, bd = 1.7;
     for (const d of this.doors) {
-      if (d.label !== '寝室门' || Math.abs(d.center.y - p.y - 1.05) > 1) continue;
+      if (!d.close || Math.abs(d.center.y - p.y - 1.05) > 1) continue;
       const r = Math.hypot(d.center.x - x, d.center.z - z);
       if (r < bd) { bd = r; best = d; }
     }

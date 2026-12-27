@@ -30,13 +30,16 @@ NAMES = {'old_teach6': '教学楼', 'old_teach4': '教学楼',
          # 食堂 (one 餐厅); the tall block north of it is the 女生宿舍
          'dorm16': '女生宿舍', 'xuesheng_canting': '餐厅', 'minzu_canting': '餐厅',
          'bangonglou': '行政楼', 'dierketang': '国际教育中心', 'kejilou': '科技馆',
-         'baogaoting': '学术报告厅', 'peidian_zonghe': '配电室', 'yitilou': '校史馆',
+         'peidian_zonghe': '配电室', 'yitilou': '校史馆',
          'gym': '体育馆', 'nandamen': '南门'}
 REMOVED = {'zonghe_jiaoxue': 'not built: the area is a garden (园子)',
-           # owner (2026-12-08, with the 科技馆 photo): there is no building beside the 科技馆 to the west;
-           # trees there (refs/kejiguan/front_recent.jpg, left of the porch)
-           'baogaoting': 'owner: no building west of the 科技馆 (trees)',
            'peidian_zonghe': 'owner: remove the 配电室 block west of the 科技馆'}
+
+# 小会议厅 (owner 2026-12-26: facing the 科技馆's door, a small flight of steps on the left leads up to a glass door: the stepped meeting hall).
+# It stands on the drawing's 报告厅 outline, squared off (kejiguan_plan.MX0..MY1). On 2026-12-08 the owner had said there is no
+# building west of the 科技馆; the way in described later needs one there. GUESS: its size and outside.
+# The covered steps between it and the 科技馆's porch belong to it (owner 2026-12-27: up beside the front door, a glass door, the hall).
+MEETING = [[102.6, -1.5], [118.6, -1.5], [118.6, 16.2], [102.6, 16.2], [102.6, 16.0], [95.6, 16.0], [95.6, 13.3], [102.6, 13.3]]
 
 
 def apply(site):
@@ -46,6 +49,8 @@ def apply(site):
         if b['id'] in REMOVED:
             notes.append({'id': b['id'], 'name': b['name'], 'note': REMOVED[b['id']], 'polygon': b['polygon']})
             continue
+        if b['id'] == 'baogaoting':
+            continue
         if b['id'] in NAMES:
             b['name'] = NAMES[b['id']]
         if b['id'] == 'tushuguan':
@@ -53,7 +58,9 @@ def apply(site):
             b['polygon'] = [[round(x + LIB_DX, 2), y] for x, y in b['polygon_drawing']]
             b['note'] = f'moved {LIB_DX} m west (+X) from the drawing (owner; offset GUESS)'
         keep.append(b)
+    keep.append({'id': 'baogaoting', 'name': '小会议厅', 'floors': 1, 'status': 'existing', 'polygon': MEETING, 'note': 'outline from the drawing, squared off'})
     site['buildings'] = keep
+    site['removed'] = [r for r in site.get('removed', []) if r['id'] != 'baogaoting']
     site.setdefault('boundary_drawing', site['boundary'])
     site['boundary'] = [[round(x + LIB_DX, 2), y] if BND_Y[0] < y < BND_Y[1] and x > 100 else [x, y]
                         for x, y in site['boundary_drawing']]
