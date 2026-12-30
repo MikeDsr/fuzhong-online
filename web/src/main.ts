@@ -11,7 +11,7 @@ import { loadProfile, saveProfile } from './profile';
 import { Adaptive, TIER_NAME, TierWatch, chooseTier, probeGpu, tierCfg } from './tier';
 import { FloorReflection } from './reflect';
 import { TexPacker, freeImage } from './texpack';
-import { breather, frameDrawn, settle } from './pace';
+import { breather, frameDrawn, InFlight, settle } from './pace';
 import { LOD, Lods } from './lod';
 import { LocalAccounts } from './account';
 import { Annex, turnGates } from './annex';
@@ -26,6 +26,7 @@ import { Piano } from './piano';
 import { Intro } from './intro';
 import { PERF_OFF, Perf } from './perf';
 import { CLUBS, type Club, type ClubGame } from './club';
+import { callText, type StoryStart } from './hunt/save';
 import type { Seat } from './world';
 import type { MeetHooks } from './mini/common';
 import { EVENTS, LocalBoard, addMeet, boardEntry, eventPoints, fmt, loadGrowth, type EventKey, type MeetRecord } from './growth';
@@ -189,7 +190,7 @@ async function boot() {
     grass = new Grass(renderer, world.scene, tier.grass);
     // NPCs: they need the walkable grid; without it (an old bake) the campus is simply empty
     if (!/[?&]npc=0/.test(location.search)) {          // (?npc=0: an empty campus, for screenshot checks)
-      try { nav = await Nav.load(get); crowd = new Crowd(world.scene, nav, world.lods); } catch (e) { console.warn('no NPCs:', e); }
+      try { nav = await Nav.load(get); crowd = new Crowd(world.scene, nav, world.lods); huntCall(); } catch (e) { console.warn('no NPCs:', e); }
     }
   } else {
     await scene;
@@ -539,7 +540,9 @@ const panel = new Panel(profile, {
   onClub: (c) => void clubBegin(c),
   onClubLeave: () => { club?.leave(); clubEnd(); start(); },
   onLobby: () => { club?.toLobby?.(); start(); },
+  onStory: (s) => void storyBegin(s),
   clubOn: () => !club ? '' : club.inMatch ? 'match' : 'lobby',
+  storyOn: () => !!club && story,
   onBoard: submitBoard,
   clubBlocked: () => !ready ? '场景还在加载' : !crowd || !nav ? '关闭 NPC 时（?npc=0）不能参加' : clubStarting ? '正在准备，请稍等' : mini ? '正在比赛中：先结束或离开当前比赛' : '',
 }, growth, board, accounts);
@@ -547,20 +550,22 @@ const panel = new Panel(profile, {
 // ---- 社团 (src/club.ts): a game of its own on the campus; its code is only downloaded when it is started
 let club: ClubGame | null = null;
 let clubStarting = false;
-async function clubBegin(c: Club) {
+let story = false;                       // the club that is on is 《附中抓老六》
+async function clubBegin(c: Pick<Club, 'name' | 'start'>) {
   if (club || clubStarting || mini || !crowd || !nav) return;
   clubStarting = true;
+  $('hunt-call').classList.add('hidden');
   start(true);
   if (player.seat) player.stand();
   $('prompt').classList.add('hidden'); $('btn-use').classList.add('hidden');
   try {
     const g = await c.start({
       scene: world.scene, camera, renderer, world, player, input, minimap, nav, crowd, profile, tier, touch: isTouch, file, insides, shaders, breathe: breather(), toast, menu: () => pause(), photo: () => panel.photo(profile.look), scored: submitBoard,
+      see: (p) => updateInterior(1, p),
       keys: (f) => { clubKeys = f; input.clearKeys(); },
       mouse: (free) => {
         if (isTouch) return;
-        if (free) input.letGo();
-        if (!free) { if (input.enabled) input.lock(); } else if (document.pointerLockElement) { skipPause = true; document.exitPointerLock(); }
+        if (free) input.letGo(); else if (input.enabled) input.lock();
       },
     });
     if (g.done) clubEnd(); else { club = g; if (!input.enabled) g.pause(true); }
@@ -571,9 +576,19 @@ async function clubBegin(c: Club) {
   }
   clubStarting = false;
 }
+/** 文化分: 《附中抓老六》 (src/hunt), started like a club; its code comes when it is wanted. start: a level, 'daily', or '' (where one left off). */
+async function storyBegin(start: StoryStart) {
+  if (club || clubStarting) return;
+  story = true;
+  await clubBegin({ name: '附中抓老六', start: async (ctx) => (await import('./hunt/hunt')).startHunt(ctx, start) });
+  if (!club) story = false;
+}
+$('hunt-call').addEventListener('click', () => { if (input.enabled && !club && !mini) void storyBegin(''); });
 /** One's own line on the 佳贤榜, worked out anew (what counts of the last 14 days goes down by itself). */
 function submitBoard() { return board.submit(boardEntry(growth, profile.name.trim() || '无名同学', profile.look)); }
-function clubEnd() { club = null; clubKeys = null; input.clearKeys(); }
+function clubEnd() { club = null; story = false; clubKeys = null; input.clearKeys(); huntCall(); }
+/** The 班级群 on the free campus: a new photo waits there (T). */
+function huntCall() { const c = $('hunt-call'), l = callText(); c.classList.toggle('hidden', !l || !crowd || !nav); if (l) c.innerHTML = l; }
 
 // ---- 运动会 (成长 page): the three games one after another; leaving any of them drops the whole meet
 const meet = { on: false, step: 0, scores: {} as Partial<Record<EventKey, [number, number]>> };
@@ -643,6 +658,7 @@ addEventListener('keydown', (e) => {
     $('sheet').classList.add('hidden');
     return;
   }
+  if (e.code === 'KeyT' && input.enabled && !club && !clubStarting && !mini && !piano.active) { void storyBegin(''); return; }
   if (e.code === 'Tab') {
     if (panel.isOpen && e.target instanceof HTMLInputElement) return;   // Tab moves between 用户名 / 密码 fields
     e.preventDefault();
@@ -707,10 +723,18 @@ function mirror(p: THREE.Vector3) {
   const mirrorY = gym?.visible && updateGym(p) ? (gym.userData.frame.o as number[])[2] : groundY;
   refl.update(world.scene, camera, (interior?.visible || canteen?.visible || dorm?.root.visible || gym?.visible || library?.root.visible || kjg?.root.visible) && indoor > 0.3 && tier.tier !== 'low' ? mirrorY : null);
 }
+// (not on phones: their chips draw a picture in several stages and need more of them on the way; not tried there)
+const flight = isTouch || /[?&]flight=0/.test(location.search) ? null : new InFlight(renderer.getContext() as WebGL2RenderingContext);
 renderer.setAnimationLoop((now: number) => {
+  if (flight && !flight.free) return;                    // (`stamp` stays: the next frame counts the time from the last one drawn)
+  const drawn = renderer.info.render.frame;
+  frame(now);
+  if (flight && renderer.info.render.frame !== drawn) flight.drawn();
+});
+function frame(now: number) {
   // (the campus behind the open menu is blurred: 30 pictures a second are enough there, and a phone stays cool)
   // (standing about while the insides still come in: 30 pictures a second do, the graphics card needs the other half for packing them)
-  const resting = unpacking && tier.tier !== 'high' && input.enabled && !club && !clubStarting && !mini && now - busyAt > 1500 && !input.moved;
+  const resting = unpacking && tier.tier !== 'high' && !clubStarting && !mini && (club ? club.idle === 'lobby' : input.enabled && now - busyAt > 1500 && !input.moved);
   if ((panel.isOpen || resting) && stamp >= 0 && now - stamp < 30) return;
   const raw = stamp < 0 ? 0 : Math.max(0, now - stamp) / 1000;
   stamp = now;
@@ -735,7 +759,7 @@ renderer.setAnimationLoop((now: number) => {
     return;
   }
   if (club) {
-    $('prompt').classList.add('hidden'); $('btn-use').classList.add('hidden');
+    if (!story) { $('prompt').classList.add('hidden'); $('btn-use').classList.add('hidden'); }      // (抓老六 has words of its own there)
     if (!club.done) club.update(dt, f);
     if (club && !club.done) {
       if (club.idle === 'hidden') { world.update(dt); perf.end(); return; }
@@ -847,7 +871,7 @@ renderer.setAnimationLoop((now: number) => {
   renderer.render(world.scene, camera);
   perf.end();
   countFps(dt);
-});
+}
 
 registerServiceWorker();
 boot().catch((e) => {
@@ -856,6 +880,6 @@ boot().catch((e) => {
 });
 
 // debug handle for automated checks in dev builds
-if (import.meta.env.DEV) (window as any).__game = { player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, club: () => club, clubs: CLUBS, piano, sitPiano, dorm: () => dorm, annex: () => ({ library, kjg }), turnGates,
+if (import.meta.env.DEV) (window as any).__game = { story: storyBegin, player, world, camera, input, minimap, panel, renderer, grass: () => grass, crowd: () => crowd, mini: () => mini, club: () => club, clubs: CLUBS, piano, sitPiano, dorm: () => dorm, annex: () => ({ library, kjg }), turnGates,
   // and the maker of the bots' indoor grid (src/battle/navbuild.ts says how)
   buildIndoorNav: async () => { if (nav) await (await import('./battle/navbuild')).saveIndoorNav(world, nav); } };

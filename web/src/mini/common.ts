@@ -57,6 +57,7 @@ export interface MeetHooks {
   next: string;                                  // the end-card button, e.g. 下一项：羽毛球
   note: (score: [number, number]) => string;     // added to the end card (this event's points)
   onDone: (score: [number, number]) => void;
+  leave?: [string, string];                      // the words for leaving it and what that costs; else 退出运动会, 本次不计成绩
 }
 
 // one set of button handlers for whichever game is on (a new Hud per game used to add another set
@@ -74,6 +75,7 @@ function touchWords(t: string) {
 export class Hud {
   private flashT = 0;
   private quitArmed = 0;
+  private out: [string, string] = ['退出运动会', '本次不计成绩'];
   private keys = '按 E 再来一局 · 按 Q 离开';
   onAgain: () => void = () => {};
   onLeave: () => void = () => {};
@@ -94,10 +96,11 @@ export class Hud {
   }
   /** End-card buttons and keys for a meet (or back to the usual ones). */
   meet(m: MeetHooks | null) {
+    this.out = m?.leave ?? ['退出运动会', '本次不计成绩'];
     $('mg-again').textContent = m ? m.next : '再来一局';
-    $('mg-leave').textContent = m ? '退出运动会' : '离开';
-    $('leave-game').textContent = m ? '退出运动会（本次不计成绩）' : '离开比赛';
-    this.keys = m ? `按 E ${m.next} · 按两次 Q 退出运动会` : '按 E 再来一局 · 按 Q 离开';
+    $('mg-leave').textContent = m ? this.out[0] : '离开';
+    $('leave-game').textContent = m ? this.out.join('（') + '）' : '离开比赛';
+    this.keys = m ? `按 E ${m.next} · 按两次 Q ${this.out[0]}` : '按 E 再来一局 · 按 Q 离开';
     if (m) this.flash(m.title, 2600);
   }
   /** In a meet, Q leaves only when pressed again within 2.5 s (the first press warns). */
@@ -105,7 +108,7 @@ export class Hud {
     const now = performance.now();
     if (now < this.quitArmed) return true;
     this.quitArmed = now + 2500;
-    this.flash('再按一次 Q 退出运动会（本次不计成绩）', 2500);
+    this.flash(`再按一次 Q ${this.out[0]}（${this.out[1]}）`, 2500);
     return false;
   }
   score(t: string) { $('mg-score').textContent = t; }

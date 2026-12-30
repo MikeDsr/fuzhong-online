@@ -107,8 +107,11 @@ export interface PartSet {
 }
 
 const cache = new Map<string, THREE.BufferGeometry>();
+const sets = new Map<string, PartSet>();
 /** Geometries for one kind of figure. Heads depend on gender and hair; the rest on gender and outfit. */
 export function parts(gender: Gender, hair: string, outfit: Outfit): PartSet {
+  const id = `${gender}:${hair}:${outfit}`, l = sets.get(id);
+  if (l) return l;                                       // (a whole figure is built below only to take its parts: 12 ms, for each of 40 people who come on at once)
   const a = buildAvatar({ gender, hair, hairColor: 'black' }, true);
   const g = a.group;
   const key = (k: string) => `${k}:${gender}:${outfit}${k === 'head' ? ':' + hair : ''}`;
@@ -135,6 +138,7 @@ export function parts(gender: Gender, hair: string, outfit: Outfit): PartSet {
     m.geometry.dispose();
     for (const mat of Array.isArray(m.material) ? m.material : [m.material]) { (mat as any).map?.dispose(); mat.dispose(); }
   });
+  sets.set(id, set);
   return set;
 }
 

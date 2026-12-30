@@ -1,8 +1,8 @@
-"""Cuts the four display fonts of the menu down to the characters it uses (src/ui/*.woff2, all SIL Open Font License, from github.com/google/fonts).
+"""Cuts the display fonts down to the characters it uses (src/ui/*.woff2, all SIL Open Font License, from github.com/google/fonts).
 A character that is missing falls back to the system's font: after changing a headline add it below and run
     python tools/uifonts.py <folder with the full .ttf files>        (needs: pip install fonttools brotli)
 """
-import os, subprocess, sys
+import glob, os, subprocess, sys
 
 NUM = '0123456789.,:/%+-×–·（）()'
 ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -25,3 +25,37 @@ for name, (ttf, text) in FONTS.items():
         f = g
     subprocess.run([sys.executable, '-m', 'fontTools.subset', f, '--text=' + ''.join(sorted(set(text + ' '))), '--flavor=woff2', '--layout-features=kern', '--output-file=' + os.path.join(out, name + '.woff2')], check=True)
     print(name, os.path.getsize(os.path.join(out, name + '.woff2')))
+
+
+def hunt():
+    """抓老六 (src/hunt): ZCOOL KuaiLe with every character its texts use; its zero, a square, becomes a narrow ring (made of 〇)."""
+    from fontTools.ttLib import TTFont
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    root = os.path.join(out, '..', 'hunt')
+    text = ''.join(open(p, encoding='utf8').read() for p in glob.glob(root + '/**/*.ts', recursive=True)) + NUM + '，。！？：；、《》“”… '
+    f = TTFont(os.path.join(src, 'ZCOOLKuaiLe-Regular.ttf')); names, glyphs, table = f.getBestCmap(), f.getGlyphSet(), f['glyf']
+    zero, ring = names[ord('0')], names[0x3007]
+    rec = DecomposingRecordingPen(glyphs); glyphs[ring].draw(rec)
+    parts, cur = [], []
+    for op in rec.value:
+        cur.append(op)
+        if op[0] == 'closePath': parts.append(cur); cur = []
+    def box(c):
+        p = [q for op in c for q in op[1] if q]
+        return min(q[0] for q in p), min(q[1] for q in p), max(q[0] for q in p), max(q[1] for q in p)
+    parts.sort(key=lambda c: box(c)[0] - box(c)[2])
+    z, (a, b) = table[zero], (box(parts[0]), box(parts[1]))
+    w, pen = (a[2] - a[0] - b[2] + b[0]) / 2, TTGlyphPen(glyphs)
+    for i, c in enumerate(parts[:2]):              # outer and inner line each on their own: the stroke stays even
+        q, t = box(c), (z.xMin + i * w, z.yMin + i * w, z.xMax - i * w, z.yMax - i * w)
+        sx, sy = (t[2] - t[0]) / (q[2] - q[0]), (t[3] - t[1]) / (q[3] - q[1])
+        tp = TransformPen(pen, (sx, 0, 0, sy, t[0] - q[0] * sx, t[1] - q[1] * sy))
+        for op, args in c: getattr(tp, op)(*args)
+    table[zero] = pen.glyph()
+    g = os.path.join(src, 'hunt.ttf'); f.save(g)
+    subprocess.run([sys.executable, '-m', 'fontTools.subset', g, '--text=' + ''.join(sorted(set(text))), '--flavor=woff2', '--layout-features=', '--no-hinting', '--output-file=' + os.path.join(out, 'hunt.woff2')], check=True)
+    print('hunt', os.path.getsize(os.path.join(out, 'hunt.woff2')))
+
+hunt()

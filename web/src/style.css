@@ -135,6 +135,12 @@ button.primary:hover { filter: brightness(1.15); }
 button.primary:disabled { opacity: 0.45; cursor: default; filter: none; }
 .mg-pts { margin-top: 8px; font-size: 16px; color: #e3c48f; }
 .mg-pts b { font-size: 22px; }
+/* 《附中抓老六》: what waits in the 班级群 (T, or a tap) */
+#hunt-call { position: absolute; left: 14px; top: 232px; pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: 7px; font: inherit; font-size: 13px; color: #fff; background: rgba(18,23,26,0.72); border: 0; border-left: 4px solid #ffd23f; border-radius: 3px 9px 9px 3px; padding: 8px 13px 8px 9px; }
+#hunt-call b { color: #ffd23f; font-weight: 600; } #hunt-call kbd { font: 700 12px/1 system-ui; background: #fff; color: #16202a; border-radius: 4px; padding: 3px 6px; } #hunt-call:hover { background: rgba(18,23,26,0.9); }
+body.touch #hunt-call { top: 158px; left: calc(10px + env(safe-area-inset-left)); font-size: 12px; padding: 7px 10px; } body.at-piano #hunt-call, #mg:not(.hidden) ~ #hunt-call { display: none; }
+@media (max-height: 420px) { body.touch #hunt-call { top: 12px; left: calc(150px + env(safe-area-inset-left)); } }
+
 #toast { position: absolute; left: 50%; top: 16%; transform: translateX(-50%); background: rgba(20,24,22,0.78); color: #fff;
   padding: 9px 18px; border-radius: 999px; font-size: 15px; pointer-events: none; white-space: nowrap; }
 /* ---- phones: no selection / copy / save pop-ups, no zoom or pull-to-refresh; controls clear of the notch ---- */

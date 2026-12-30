@@ -39,6 +39,8 @@ export interface ClubContext {
   photo: () => string;
   /** Opens the game's menu. */
   menu: () => void;
+  /** Shows what is seen from p (a photo taken from there): the insides of the buildings, the light in them. */
+  see: (p: THREE.Vector3) => void;
   /** One's results have changed: the 佳贤榜 is worked out again. */
   scored: () => void;
 }

@@ -25,6 +25,7 @@ export interface Collider {
   solid?: boolean;  // furniture the camera stays out of too (the dormitory's loft beds stand at its height)
   ball?: number[];  // player.ts nearby(): where it is and how large
   off?: boolean;    // not there for now (dorm.ts: the storeys one is not on)
+  leaf?: boolean;   // a door's leaf
   soft?: boolean;   // a door's leaf that swings through the player: lets the player through, instead of pushing them aside
 }
 
@@ -808,7 +809,7 @@ export class World {
       if (node.name.includes('curtain')) continue;   // door curtains (toilets): soft, one walks through them
       const g = m.geometry;
       (g as any).boundsTree ??= new MeshBVH(g);      // (the dormitory's doors share theirs)
-      this.colliders.push({ mesh: m });
+      this.colliders.push({ mesh: m, leaf: true });
       if (seen.has(node)) continue;
       seen.add(node);
       const swingDeg = Number(node.userData.door_swing ?? 85);
@@ -912,11 +913,15 @@ export class World {
       const box = new THREE.Box3().setFromObject(d.obj);
       box.getCenter(d.center);
     }
+    const b = this.passLeaves ? this.body : null;
+    if (b) for (const d of this.doors) if (d.t === 1 && Math.abs(d.center.x - b.x) < 1.8 && Math.abs(d.center.z - b.z) < 1.8 && Math.abs(d.center.y - b.y - 1) < 2) this.swinging.add(d);
     for (const d of this.swinging) if (!this.leafBy(d) && d.t === d.target) this.swinging.delete(d);
   }
 
   /** Who walks here (main.ts: the player's place): a leaf that comes to them swings through them, and is solid again once they are clear of it. */
   body: THREE.Vector3 | null = null;
+  /** 抓老六: no leaf that stands open holds one up in a race or a chase (nobody else there is held up by them either). */
+  passLeaves = false;
   private swinging = new Set<Door>();
   private leaves = new WeakMap<Door, Collider[]>();
   private inv = new THREE.Matrix4();
@@ -932,7 +937,7 @@ export class World {
       // (a leaf only turns about the upright: in its own frame it is a box, and the player an upright post)
       const b = g.boundingBox!, q = this.at.copy(p).applyMatrix4(this.inv.copy(c.mesh.matrixWorld).invert());
       const away = Math.hypot(Math.max(b.min.x - q.x, 0, q.x - b.max.x), Math.max(b.min.z - q.z, 0, q.z - b.max.z));
-      c.soft = q.y < b.max.y && q.y + 1.75 > b.min.y && away < (d.t === d.target ? 0.3 : 0.42);
+      c.soft = q.y < b.max.y && q.y + 1.75 > b.min.y && away < (this.passLeaves && d.t > 0.9 ? 0.6 : d.t === d.target ? 0.3 : 0.42);
       any ||= c.soft;
     }
     return any;

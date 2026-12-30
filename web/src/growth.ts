@@ -1,10 +1,11 @@
 import { clubScore } from './club';
+import { culture } from './hunt/save';
 import type { Look } from './profile';
 
 /**
  * 成长线 (owner 2026-12-26): 综合分 750 = 文化分 150 + 体育分 300 + 社团分 300. In 体育 and 社团 70 % is one's best record ever and 30 % what one
  * did in the last 14 days (owner: "最高记录" and "最近一段时间的累计", to bring players back; the 70/30, the 14 days and the points below are my choice).
- * 文化分 will come from tasks (not built yet: 0 for now).
+ * 文化分: 《附中抓老六》 (src/hunt/save.ts culture()): its levels 60, the best 每日课间十分钟 45, those of the last 14 days 45.
  * 体育分: the best 运动会 so far (three events in one go: 篮球单挑, 羽毛球, 乒乓球, 10 each, 30 in all) makes up to 210; every point of the meets of
  * the last 14 days one more, up to 90. 社团分: club.ts, clubScore().
  * Kept in this browser (localStorage) until there is a server; the leaderboard (佳贤榜, top ten by 综合分) goes through the Board interface so a
@@ -41,7 +42,7 @@ export interface MeetRecord {
 
 export interface Growth {
   pid: string;              // this player (a random id; the server will use it)
-  culture: number;          // 文化分 (tasks: later)
+  culture: number;          // (not used any more: 文化分 is counted in hunt/save.ts)
   best: MeetRecord | null;  // the best meet
   meets: MeetRecord[];      // the latest first, at most 20
 }
@@ -71,7 +72,7 @@ export function sportsParts(g: Growth, now = Date.now()): Parts {
   return { best: (g.best?.total ?? 0) / MEET_MAX * BEST_MAX, recent: Math.min(RECENT_MAX, sum) };
 }
 const tenth = (v: number) => Math.round(v * 10) / 10;
-export const cultureScore = (g: Growth) => Math.min(CULTURE_MAX, tenth(g.culture));
+export const cultureScore = (_g?: Growth) => Math.min(CULTURE_MAX, tenth(culture().total));
 export const sportsScore = (g: Growth) => { const p = sportsParts(g); return tenth(p.best + p.recent); };
 export const clubsScore = () => { const p = clubScore(); return tenth(p.best + p.recent); };
 export const totalScore = (g: Growth) => tenth(cultureScore(g) + sportsScore(g) + clubsScore());

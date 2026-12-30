@@ -1,0 +1,12 @@
+import type { Game, Outcome, Script } from '../hunt';
+import type { LevelId } from '../save';
+import { statue } from './statue';
+import { tail } from './tail';
+import { rabbit } from './rabbit';
+import { lunch } from './lunch';
+import { warden } from './warden';
+import { class9 } from './class9';
+import { ball } from './ball';
+import { mole } from './mole';
+import { finale } from './finale';
+export const LEVELS: Record<LevelId, (g: Game) => Script<Outcome>> = { statue, tail, rabbit, lunch, warden, class9, ball, mole, finale };

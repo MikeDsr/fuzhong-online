@@ -91,12 +91,13 @@ export class BattleNav {
   ground(x: number, y: number, r = 6) { const s = this.nav.snap(x, y, r, 1); return s ? this.nav.cellOf(s[0], s[1]) : -1; }
 
   /** From cell k towards the place (x, y), which must lie in k or a cell next to it: the cell one is in then, -1 if there is no way. */
-  step(k: number, x: number, y: number): number {
+  /** tight: also through cells right beside a wall. */
+  step(k: number, x: number, y: number, tight = false): number {
     const nav = this.nav;
     if (k < this.outer) {
       const m = nav.cellOf(x, y);
       if (m === k) return k;
-      if (m >= 0 && (nav.f[m] & 1) && nav.clear[m] > 1 && this.side(k, m)) return m;
+      if (m >= 0 && (nav.f[m] & 1) && (tight || nav.clear[m] > 1) && this.side(k, m)) return m;
       const t = this.twinIn.get(k);
       return t === undefined ? -1 : this.inside(t - this.outer, x, y);
     }
@@ -141,7 +142,8 @@ export class BattleNav {
     return k;
   }
 
-  private near(k: number, out: Int32Array, w: Float32Array): number {
+  /** The cells next to k with what it costs to go there (m); how many. */
+  near(k: number, out: Int32Array, w: Float32Array): number {
     let n = 0;
     if (k < this.outer) {
       const nx = this.nav.nx, f = this.nav.f, cl = this.nav.clear, i = k % nx;
@@ -204,7 +206,7 @@ export class BattleNav {
       closed[k] = gen;
       if (k === b) { found = true; break; }
       if (++it > max || hn > heap.length - 16) break;
-      if (it % 1200 === 0) yield;
+      if (it % 1200 === 0) { yield; if (this.gen !== gen) return null; }      // (another search has begun meanwhile: the arrays are its now)
       const n = this.near(k, nb, w), hk = this.h(k);
       for (let q = 0; q < n; q++) {
         const m = nb[q];

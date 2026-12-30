@@ -33,6 +33,9 @@ desktop.ini
 # files the Claude app saves here when it sends pictures to the chat (checks, comparisons): not part of the game
 Claude outputs/
 
+# scripts of the promo video: not part of the game (the film itself is in out/video/)
+video/
+
 # notes for the AI assistant (local only)
 CLAUDE.md
 AGENTS.md

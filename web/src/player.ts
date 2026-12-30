@@ -5,7 +5,7 @@ import type { Collider, Seat } from './world';
 import type { Hands } from './piano';
 import { FIG_SCALE, buildAvatar, fuse, disposeAvatar, type Avatar } from './avatar';
 import type { Look } from './profile';
-import { gait, newJoints } from './gait';
+import { gait, newJoints, strideRate, type Joints } from './gait';
 
 const RADIUS = 0.28;
 const HEIGHT = 1.72;
@@ -14,6 +14,9 @@ const WALK = 4.6;     // owner: normal walking as fast as the old run
 const RUN = 7.5;
 const GRAVITY = -22;
 const JUMP_V = 6.2;
+const BODY = [[0, 1.6], [0, 1.15], [1, 1.25], [-1, 1.25], [0, 0.7]];      // where the camera has to see the player: to the side (x 0.2 m), up
+const BOTH_SIDES = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });      // (for the camera's ray only, never drawn)
+const FROM_BEHIND = new THREE.MeshBasicMaterial({ side: THREE.BackSide });        // (likewise: from the player's side, what the camera sees the front of)
 const CAM_K = 22;      // how fast the view follows (1/s): it trails 1/22 s behind, as it did at 60-120 frames
 const STEP = 0.45;     // walk up kerbs and steps up to this height (the 主席台 tiers are 0.4 m)
 const STEP_N = 6;
@@ -61,6 +64,20 @@ export class Player {
   private ray = new THREE.Raycaster();
 
   sens = 1;          // look sensitivity multiplier (menu → 设置)
+  /** For a game that wants another pace (抓老六: a slow walk like everybody's, a sprint, legs of lead); like: walks as the NPCs do. */
+  pace = { walk: WALK, run: RUN, like: false };
+  /** Another pose than walking or standing (joint angles are written into j); true: taken as it is. */
+  posed: ((j: Joints, dt: number) => boolean) | null = null;
+
+  /** Puts the player down somewhere, facing and looking that way. */
+  place(x: number, y: number, z: number, yaw = this.yaw) {
+    this.stand();
+    this.pos.set(x, y, z); this.vel.set(0, 0, 0);
+    this.yaw = this.facing = yaw; this.onGround = true;
+  }
+  /** The way the body looks (yaw is the camera's). */
+  get heading() { return this.facing; }
+  face(yaw: number) { this.facing = yaw; }
 
   constructor(private scene: THREE.Scene, spawn: THREE.Vector3, yaw: number, look?: Look) {
     this.avatar = fuse(buildAvatar(look, true));
@@ -80,7 +97,8 @@ export class Player {
     a.group.visible = old.group.visible;
     for (const k of ['legL', 'legR', 'kneeL', 'kneeR', 'armL', 'armR', 'elbowL', 'elbowR'] as const) a[k].rotation.copy(old[k].rotation);
     this.scene.remove(old.group);
-    disposeAvatar(old);
+    // (only once the new one has been drawn: with the last material of a kind its shader goes too, and making it again stopped the game for 0.1 s)
+    setTimeout(() => disposeAvatar(old), 1000);
     this.scene.add(a.group);
     this.avatar = a;
   }
@@ -155,7 +173,7 @@ export class Player {
 
     // horizontal movement relative to camera yaw
     const len = Math.min(1, Math.hypot(f.moveX, f.moveY));
-    const speed = (f.run ? RUN : WALK) * len;
+    const speed = (f.run ? this.pace.run : this.pace.walk) * len;
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const fx = -sy, fz = -cy; // forward
     const rx = cy, rz = -sy; // right
@@ -180,10 +198,12 @@ export class Player {
     // walk and run (owner: like the original swing, upright, nothing forced): the old leg and arm swing
     // and pace, with a soft knee bend while a leg swings through and a slight bend at the elbows
     const moving = len > 0.05 && this.onGround ? speed : 0;
-    this.phase += dt * (moving ? 2.6 + moving * 1.6 : 0);
+    const like = this.pace.like && moving > 0 && moving < 2.4;           // (slowly, as the NPCs walk: gait.ts)
+    this.phase += dt * (like ? strideRate(moving) : moving ? 2.6 + moving * 1.6 : 0);
     this.idle += dt;
     const j = this.joints;
-    if (moving) {
+    if (this.posed?.(j, dt)) { /* as it says */ } else if (like) gait(this.phase, moving, this.idle, j);
+    else if (moving) {
       const amp = Math.min(0.75, 0.3 + moving * 0.09);
       const sn = Math.sin(this.phase) * amp, c = Math.cos(this.phase);
       const bend = (x: number) => Math.pow(Math.max(0, x), 1.4);
@@ -412,6 +432,52 @@ export class Player {
   /** The building the camera must stay in (its frame, and its inside there: x, y), while the player is in the dormitories. */
   camRoom: { inv: THREE.Matrix4; box: THREE.Box3 } | null = null;
 
+  /**
+   * The nearest thing the camera's ray meets, from either side: window panes, glass doors and the like are modelled from outside only, and the view
+   * went out through them when one stood with one's back to a window.
+   */
+  private firstHit(world: THREE.Mesh[], side = BOTH_SIDES) {
+    let best: THREE.Intersection | undefined;
+    for (const m of world) {
+      const own = m.material;
+      m.material = side;
+      const hit = this.ray.intersectObject(m, false)[0];
+      m.material = own;
+      if (hit && (!best || hit.distance < best.distance)) best = hit;
+    }
+    return best;
+  }
+  private hitRay = new THREE.Vector3();
+  private hitFrom = new THREE.Vector3();
+  /**
+   * How far back the camera may go so that the player is not hidden whole (head, chest, shoulders and hips all behind something): by a mirror, a
+   * board, a high cabinet, a shut door, the edge of a wall beside a door. What hides only a part, a lamp, a plant or a chair's back, may
+   * pass before the view. Walls count only from the side they are drawn on. After each step forward it is looked at again: there may be a next thing.
+   */
+  private unhidden(back: THREE.Vector3, dist: number, walls: THREE.Mesh[]) {
+    if (this.seat) return dist;
+    const L = this.things;
+    L.length = 0;
+    for (const c of this.near) if ((c.furniture || c.leaf) && !c.off) L.push(c.mesh);
+    const sx = Math.cos(this.yaw) * 0.2, sz = -Math.sin(this.yaw) * 0.2;
+    while (dist > 0.1) {
+      let least = Infinity;
+      for (const [side, up] of BODY) {
+        const o = this.hitFrom.set(this.pos.x + sx * side, this.pos.y + up, this.pos.z + sz * side);
+        const d = this.hitRay.copy(this.camTarget).addScaledVector(back, dist).sub(o), far = d.length();
+        this.ray.set(o, d.divideScalar(far));
+        this.ray.far = far;
+        const thing = this.firstHit(L), wall = this.firstHit(walls, FROM_BEHIND);
+        const hit = thing && wall ? (thing.distance < wall.distance ? thing : wall) : thing ?? wall;
+        if (!hit) return dist;
+        least = Math.min(least, hit.point.sub(this.camTarget).dot(back));
+      }
+      dist = Math.max(0.1, Math.min(dist, least) - 0.25);
+    }
+    return dist;
+  }
+  private things: THREE.Mesh[] = [];
+
   private updateCamera(dt: number, camera: THREE.PerspectiveCamera, world: THREE.Mesh[]) {
     const cp = Math.cos(this.pitch);
     const dir = this.tA.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
@@ -427,7 +493,7 @@ export class Player {
     this.ray.set(this.camTarget, back);
     this.ray.far = this.camDist;
     this.ray.firstHitOnly = true;
-    const hit = this.ray.intersectObjects(world, false)[0];
+    const hit = this.firstHit(world);
     let dist = hit ? Math.max(0.4, hit.distance - 0.25) : this.camDist;
     if (this.camRoom) {                                          // (window glass is one-sided: the ray goes out through it)
       const o = this.tC.copy(this.camTarget).applyMatrix4(this.camRoom.inv), b = this.camRoom.box;
@@ -436,6 +502,8 @@ export class Player {
         if (Math.abs(d[a]) > 1e-4) dist = Math.min(dist, Math.max(0.4, ((d[a] > 0 ? b.max[a] : b.min[a]) - o[a]) / d[a]));
       }
     }
+    dist = this.unhidden(back, dist, world);
+    if (dist < 0.35) this.avatar.group.visible = false;          // (one's back right against it: seen from the eyes)
     this.camWant.copy(this.camTarget).addScaledVector(back, dist);
     // follow softly: the exact answer for a spring-less pull towards a place that moves evenly during the frame. (The usual
     // lerp by dt * 18 trails further behind on short frames than on long ones: with uneven frames the view jerked back and

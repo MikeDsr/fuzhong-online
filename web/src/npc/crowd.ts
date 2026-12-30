@@ -124,8 +124,10 @@ export class Crowd {
     this.lightReady = true;
   }
   private lightReady = false;
+  /** The lighter versions of a part, once they are there (src/hunt/people.ts draws its own people with them). */
+  light(g: THREE.BufferGeometry): [THREE.BufferGeometry, THREE.BufferGeometry] | null { const l = this.lightReady && this.far.get(g); return l ? [l[0].mesh.geometry, l[1].mesh.geometry] : null; }
 
-  constructor(scene: THREE.Scene, private nav: Nav, private lods: Lods | null = null) {
+  constructor(scene: THREE.Scene, private nav: Nav, readonly lods: Lods | null = null) {
     this.brain = new Brain(nav);
     const people = makePeople();
     const mat = npcMaterial();

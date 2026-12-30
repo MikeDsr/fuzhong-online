@@ -236,6 +236,18 @@ export class Minimap {
     ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2 * dpr; ctx.stroke();
   }
 
+  /** The whole map on another canvas (抓老六: 看照片点地图); gives back the campus place (three.js x, z) under a spot of it, and the other way. */
+  sheet(cv: HTMLCanvasElement) {
+    const dpr = this.fit(cv), ctx = cv.getContext('2d')!, s = Math.min(cv.width / this.base.width, cv.height / this.base.height);
+    const ox = (cv.width - this.base.width * s) / 2, oy = (cv.height - this.base.height * s) / 2;
+    const draw = () => {
+      ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(this.base, ox, oy, this.base.width * s, this.base.height * s); this.placed = [];
+      for (const l of this.labels) this.label(ctx, l.text, ox + this.bx(l.x) * s, oy + this.by(l.y) * s, (l.big ? 14 : 11) * dpr);
+    };
+    draw();
+    return { ctx, dpr, draw, at: (x: number, z: number): [number, number] => [ox + this.bx(x) * s, oy + this.by(-z) * s], from: (px: number, py: number): [number, number] => [this.maxX - (px - ox) / s / PX, -((py - oy) / s / PX + this.minY)] };
+  }
+
   private drawFull(X: number, Y: number, phi: number) {
     if (this.full.clientWidth < 8) return;
     const cv = this.full, dpr = this.fit(cv), ctx = cv.getContext('2d')!;

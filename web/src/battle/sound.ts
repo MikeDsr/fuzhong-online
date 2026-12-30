@@ -2,10 +2,10 @@
  * The sounds of 和平附中, all made by calculation (no files): water under pressure, splashes, steps on the ground, the school bell.
  * Each is worked out once into a short buffer before the match; heard with distance (quieter, duller) and from its side.
  */
-type Name = 'pistol' | 'smg' | 'ar' | 'shotgun' | 'dmr' | 'sniper' | 'splash' | 'body' | 'step' | 'dry' | 'reload' | 'reloaded' | 'pick' | 'weapon' | 'hit' | 'head' | 'out' | 'burst' | 'throw' | 'chalk' | 'bell' | 'warn' | 'hurt' | 'heal' | 'umbrella' | 'win' | 'swap' | 'wind';
-const SR = 32000;
+export type Name = 'pistol' | 'smg' | 'ar' | 'shotgun' | 'dmr' | 'sniper' | 'splash' | 'body' | 'step' | 'dry' | 'reload' | 'reloaded' | 'pick' | 'weapon' | 'hit' | 'head' | 'out' | 'burst' | 'throw' | 'chalk' | 'bell' | 'warn' | 'hurt' | 'heal' | 'umbrella' | 'win' | 'swap' | 'wind';
+export const SR = 32000;
 
-function make(sec: number, f: (t: number, i: number) => number) {
+export function make(sec: number, f: (t: number, i: number) => number) {
   const n = Math.floor(sec * SR), a = new Float32Array(n);
   let peak = 1e-6;
   for (let i = 0; i < n; i++) { a[i] = f(i / SR, i); peak = Math.max(peak, Math.abs(a[i])); }
@@ -14,11 +14,11 @@ function make(sec: number, f: (t: number, i: number) => number) {
   return a;
 }
 /** Noise through a two-pole band (centre, width in Hz), both may move. */
-function band(fc: (t: number) => number, q: number) {
+export function band(fc: (t: number) => number, q: number) {
   let lo = 0, bp = 0;
   return (t: number) => { const f = 2 * Math.sin(Math.PI * Math.min(0.24, fc(t) / SR)); lo += f * bp; bp += f * (Math.random() * 2 - 1 - lo - q * bp); return bp; };
 }
-const env = (t: number, a: number, d: number) => t < a ? t / a : Math.exp(-(t - a) / d);
+export const env = (t: number, a: number, d: number) => t < a ? t / a : Math.exp(-(t - a) / d);
 /** A jet: a thump of air, then water hissing out, with a wet warble. */
 function jet(sec: number, low: number, hi: number, thump: number, d: number) {
   const hiss = band((t) => hi * (0.55 + 0.45 * Math.exp(-t * 18)), 0.5), body = band((t) => low * 3 * (1 + Math.exp(-t * 30)), 0.7);
@@ -32,9 +32,9 @@ function drops(sec: number, n: number, f0: number, f1: number) {
   const l = Array.from({ length: n }, (_, i) => ({ t: Math.pow(i / n, 1.4) * sec * 0.7, f: f0 + Math.random() * (f1 - f0), a: Math.random() }));
   return (t: number) => { let s = 0; for (const o of l) { const u = t - o.t; if (u > 0 && u < 0.05) s += Math.sin(2 * Math.PI * o.f * u * (1 + u * 9)) * Math.exp(-u * 95) * o.a; } return s; };
 }
-const bellTone = (t: number, f: number, d: number) => (Math.sin(6.2832 * f * t) + 0.5 * Math.sin(6.2832 * f * 2.76 * t) * Math.exp(-t * 3) + 0.25 * Math.sin(6.2832 * f * 5.4 * t) * Math.exp(-t * 6)) * Math.exp(-t / d);
+export const bellTone = (t: number, f: number, d: number) => (Math.sin(6.2832 * f * t) + 0.5 * Math.sin(6.2832 * f * 2.76 * t) * Math.exp(-t * 3) + 0.25 * Math.sin(6.2832 * f * 5.4 * t) * Math.exp(-t * 6)) * Math.exp(-t / d);
 
-const RECIPES: Record<Name, () => Float32Array> = {
+export const RECIPES: Record<Name, () => Float32Array> = {
   pistol: () => jet(0.2, 210, 5200, 0.6, 0.045), smg: () => jet(0.17, 190, 4600, 0.7, 0.038), ar: () => jet(0.26, 135, 4000, 1, 0.055),
   shotgun: () => jet(0.55, 78, 2600, 1.5, 0.14), dmr: () => jet(0.36, 110, 3700, 1.2, 0.08), sniper: () => jet(0.8, 66, 3000, 1.7, 0.19),
   splash: () => { const b = band((t) => 2400 - 3000 * t, 0.7), k = drops(0.26, 9, 900, 2800); return make(0.26, (t) => b(t) * env(t, 0.002, 0.04) + k(t) * 0.5); },
@@ -61,14 +61,16 @@ const RECIPES: Record<Name, () => Float32Array> = {
   wind: () => { const b = band((t) => 420 + 160 * Math.sin(t * 3.14), 0.9); return make(2, (t) => b(t)); },
 };
 
-export class Sound {
-  private ctx: AudioContext | null = null;
-  private out!: GainNode; private master!: GainNode;
-  private buf = new Map<Name, AudioBuffer>();
+/** N: the names of its sounds (the 抓老六 game brings its own on top of these: src/hunt/sound.ts). */
+export class Sound<N extends string = Name> {
+  protected ctx: AudioContext | null = null;
+  constructor(private recipes: Partial<Record<N | Name, () => Float32Array>> = RECIPES as Partial<Record<N | Name, () => Float32Array>>) {}
+  protected out!: GainNode; private master!: GainNode;
+  private buf = new Map<N | Name, AudioBuffer>();
   private voices = 0;
   private wind: { s: AudioBufferSourceNode; g: GainNode } | null = null;
   private x = 0; private y = 0; private z = 0; private rx = 1; private rz = 0;
-  private last = new Map<Name, number>();
+  private last = new Map<N | Name, number>();
 
   /** Must follow a click or a tap; works the sounds out a few at a time. */
   async open(breathe: () => Promise<void>) {
@@ -80,9 +82,9 @@ export class Sound {
       this.out = ctx.createGain();
       this.out.connect(c).connect(this.master).connect(ctx.destination);
       void ctx.resume();
-      for (const k of Object.keys(RECIPES) as Name[]) {
+      for (const k of Object.keys(this.recipes) as (N | Name)[]) {
         await breathe();
-        const a = RECIPES[k](), b = ctx.createBuffer(1, a.length, SR);
+        const a = this.recipes[k]!(), b = ctx.createBuffer(1, a.length, SR);
         b.copyToChannel(a as Float32Array<ArrayBuffer>, 0);
         this.buf.set(k, b);
       }
@@ -91,16 +93,16 @@ export class Sound {
   /** Where the ears are. */
   ears(x: number, y: number, z: number, yaw: number) { this.x = x; this.y = y; this.z = z; this.rx = Math.cos(yaw); this.rz = -Math.sin(yaw); }
 
-  play(k: Name, vol = 1, rate = 1) { this.start(k, vol, rate, 0, 20000); }
+  play(k: N | Name, vol = 1, rate = 1) { this.start(k, vol, rate, 0, 20000); }
   /** From a place: how far it carries (m). */
-  at(k: Name, x: number, y: number, z: number, vol: number, reach: number, rate = 1) {
+  at(k: N | Name, x: number, y: number, z: number, vol: number, reach: number, rate = 1) {
     const dx = x - this.x, dy = y - this.y, dz = z - this.z, d = Math.hypot(dx, dy, dz);
     if (d > reach) return;
     const g = vol * Math.pow(1 - d / reach, 1.6) / (1 + d * 0.035);
     if (g < 0.008) return;
     this.start(k, g, rate, d < 0.6 ? 0 : Math.max(-0.85, Math.min(0.85, (dx * this.rx + dz * this.rz) / d * 0.9)), 16000 * Math.exp(-d / 48) + 500);
   }
-  private start(k: Name, vol: number, rate: number, pan: number, cut: number) {
+  private start(k: N | Name, vol: number, rate: number, pan: number, cut: number) {
     const c = this.ctx, b = this.buf.get(k);
     if (!c || !b || c.state !== 'running' || this.voices > 26) return;
     const t = c.currentTime;

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildAvatar, disposeAvatar, type Avatar } from './avatar';
 import { HAIRS, HAIR_COLORS, saveProfile, type Gender, type Profile } from './profile';
 import './menu.css';
+import { culture, loadHunt, today as huntDay, type StoryStart } from './hunt/save';
 import { BEST_MAX, DAYS, EVENTS, MEET_MAX, RECENT_MAX, clubsScore, cultureScore, fmt, sportsParts, sportsScore, totalScore, type Board, type Growth, type MeetRecord, type Parts } from './growth';
 import { boardCsv, boardPicture, download, safeName, savePng, today, transcript } from './report';
 import { TIER_NAME, type Tier } from './tier';
@@ -27,6 +28,8 @@ export interface PanelHooks {
   onClubLeave: () => void;
   onLobby: () => void;                  // out of its game, back to its lobby
   clubOn: () => '' | 'lobby' | 'match'; // one is open: in its lobby / in a game
+  onStory: (s: StoryStart) => void;     // 《附中抓老六》: go on with it / today's 课间
+  storyOn: () => boolean;               // it is what is on
   onBoard: () => Promise<void>;         // one's own line on the 佳贤榜, worked out anew
   clubBlocked: () => string;            // why none can start now
   onEnter: () => void;                  // 进入校园 (as the logged-in player or as a guest)
@@ -149,6 +152,7 @@ export class Panel {
   open(tab?: string) {
     this.isOpen = true;
     const on = this.hooks.clubOn();
+    $('leave-club').textContent = this.hooks.storyOn() ? '离开抓老六，回校园' : '离开社团，回校园'; $('back-lobby').textContent = this.hooks.storyOn() ? '退出这一关' : '退出这一局，回大厅';
     $('leave-club').classList.toggle('hidden', !on); $('back-lobby').classList.toggle('hidden', on !== 'match');
     $('omr-name').textContent = $('ex-name').textContent = this.name;
     $('panel').classList.remove('hidden');
@@ -220,6 +224,8 @@ export class Panel {
     }
     list.insertAdjacentHTML('beforeend', '<article class="call"><h3>社长招募</h3><p>有自己的玩法点子？</p><p>以后会开放共创：你来做玩法，审核通过就加进游戏，你就是这个社团的社长。</p></article><article class="blank"><p>这里空着，等你的社团</p></article>');
     $('leave-club').addEventListener('click', () => this.hooks.onClubLeave());
+    $('story-go').addEventListener('click', () => { if (this.hooks.clubOn()) this.hooks.onResume(); else if (!this.hooks.clubBlocked()) { this.hooks.onResume(); this.hooks.onStory(''); } });
+    $('story-daily').addEventListener('click', () => { if (!this.hooks.clubOn() && !this.hooks.clubBlocked()) { this.hooks.onResume(); this.hooks.onStory('daily'); } });
   }
   private clubViews: (() => void)[] = [];
 
@@ -230,6 +236,11 @@ export class Panel {
     $('g-sports').textContent = fmt(sportsScore(g));
     $('g-club').textContent = fmt(clubsScore());
     const lines = (p: Parts, what: string, recent: string) => [[what, p.best, BEST_MAX], [recent, p.recent, RECENT_MAX]].map(([n, v, m]) => `<div class="part"><span>${n}</span><b>${fmt(Math.round(+v * 10) / 10)}</b><small>/ ${m}</small><i><u style="width:${+v / +m * 100}%"></u></i></div>`).join('');
+    const h = loadHunt(), c = culture(h), n = Object.keys(h.done).length, on = this.hooks.clubOn(), no = on ? '' : this.hooks.clubBlocked(), did = h.daily.list.some((d) => d.day === huntDay());
+    $('culture-parts').innerHTML = ([['抓老六主线', c.main, 60], ['课间十分钟最高记录', c.best, 45], [`近 ${DAYS} 天课间积累`, c.recent, 45]] as const).map(([t, v, m]) => `<div class="part"><span>${t}</span><b>${fmt(v)}</b><small>/ ${m}</small><i><u style="width:${v / m * 100}%"></u></i></div>`).join('');
+    $('story-go').textContent = this.hooks.storyOn() ? '继续' : n === 0 ? '开始抓老六' : n < 9 ? `继续抓老六（${n} / 9）` : '再玩一遍抓老六';
+    ($('story-go') as HTMLButtonElement).disabled = !!no || (!!on && !this.hooks.storyOn());
+    ($('story-daily') as HTMLButtonElement).disabled = !!no || !!on || !h.done.statue; $('story-daily').textContent = !h.done.statue ? '每日课间十分钟（抓到第一个老六后开放）' : did ? '每日课间十分钟（今天已玩，可再刷高分）' : '每日课间十分钟';
     $('sports-parts').innerHTML = lines(sportsParts(g), `最好一届运动会${g.best ? `（${fmt(g.best.total)} / ${MEET_MAX}）` : ''}`, `近 ${DAYS} 天参赛积累`);
     $('club-parts').innerHTML = lines(clubScore(), '社团最高记录', `近 ${DAYS} 天社团积累`);
     const why = this.hooks.meetBlocked();

@@ -59,7 +59,12 @@ export class Input {
       if (this.enabled && !isTouch && document.pointerLockElement !== canvas) this.lock();
     });
     document.addEventListener('pointerlockchange', () => {
-      if (document.pointerLockElement !== canvas && this.enabled && !isTouch) this.onPause();
+      // (the lock came only after the mouse was wanted on a page again: given back at once, else nothing on that page could be clicked)
+      if (document.pointerLockElement === canvas) { this.had = true; if (!this.wanted) this.letGo(); return; }
+      // (taken and given back within a few ms the browser reports "not locked" twice: only a lock one really had and still wants opens the menu)
+      const lost = this.had && this.wanted && performance.now() - this.gave > 300;
+      this.had = false;
+      if (lost && this.enabled && !isTouch) this.onPause();
     });
     if (isTouch) this.setupTouch();
   }
@@ -78,13 +83,15 @@ export class Input {
    * in the middle, so the view stuck at some angle and would not turn on (owner). It also leaves out the system's acceleration. */
   private raw = true;
   private wanted = false;
+  private had = false;
+  private gave = -1e9;
   lock() {
     if (isTouch) return;
     this.wanted = true;
     void this.take(true);
   }
-  /** The mouse is needed on the page: a lock still being tried is given up. */
-  letGo() { this.wanted = false; }
+  /** The mouse is needed on the page: it is given back, a lock still being tried is given up; the menu does not open for it. */
+  letGo() { this.wanted = false; if (document.pointerLockElement) { this.gave = performance.now(); document.exitPointerLock(); } }
   private async take(again: boolean) {
     const ask = (o?: { unadjustedMovement: boolean }) => (this.canvas.requestPointerLock as (o?: object) => Promise<void> | undefined)?.call(this.canvas, o);
     try {
