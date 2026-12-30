@@ -423,6 +423,16 @@ def courts(C):
                     gear.bar(a, b, 0.007, 0.007, 4)
         for p, q in zip(ring[-1], ring[-1][1:] + ring[-1][:1]):          # bottom loop
             gear.bar(p, q, 0.007, 0.007, 4)
+
+    def hoop_ring(cx, cy, cz, r=0.234, t=0.009, n=24, m=8):
+        """The rim: an open ring of round steel, 0.45 m inside (owner 2026-12-30: it was a solid orange disc)."""
+        V = [[gear.bm.verts.new((cx + (r + t * math.cos(b)) * math.cos(a), cy + (r + t * math.cos(b)) * math.sin(a), cz + t * math.sin(b)))
+              for b in (2 * math.pi * j / m for j in range(m))] for a in (2 * math.pi * i / n for i in range(n))]
+        for i in range(n):
+            for j in range(m):
+                k, q = (i + 1) % n, (j + 1) % m
+                f = gear.bm.faces.new((V[i][j], V[k][j], V[k][q], V[i][q]))
+                f.material_index, f.smooth = 2, True
     for c in D['courts']:
         (x, y), w, l = c['c'], c['w'], c['l']
         x0, x1, y0, y1 = x - w / 2, x + w / 2, y - l / 2, y + l / 2
@@ -469,8 +479,8 @@ def courts(C):
                                        (-0.295, 0.295, 3.07 - lw, 3.07), (-0.295, 0.295, 3.52 - lw, 3.52),
                                        (-0.295, -0.295 + lw, 3.07, 3.52 - lw), (0.295 - lw, 0.295, 3.07, 3.52 - lw)):
                     line(a0, a1, b0, b1)
-                gear.box(x - 0.1, by - e * 0.009, 2.99, x + 0.1, ry + e * 0.2, 3.05, 2)       # rim bracket
-                gear.cyl((x, ry, 3.05), (x, ry, 3.07), 0.23, 2, seg=16)
+                gear.box(x - 0.1, by - e * 0.009, 2.99, x + 0.1, ry + e * 0.222, 3.05, 2)     # rim bracket
+                hoop_ring(x, ry, 3.06)
                 hoop_net(x, ry, 3.05)
         elif c['kind'] == 'badminton':
             # doubles court 6.1 x 13.4: singles sidelines 0.46 in, short service lines 1.98 from the net,

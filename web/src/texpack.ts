@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { pause } from './pace';
+import { hurried, pause, settle } from './pace';
 
 /**
  * 中 / 低 (src/tier.ts): the big opaque textures (baked atlases, light maps, ground and picture textures) are
@@ -146,7 +146,7 @@ export class TexPacker {
   }
 
   /** The textures under root to the graphics card, compressed where it pays, one at a time with pauses. */
-  async packAll(root: THREE.Object3D) {
+  async packAll(root: THREE.Object3D, onDone: (f: number) => void = () => {}) {
     const users = new Map<THREE.Texture, { m: any; k: string }[]>(), alpha = new Set<THREE.Texture>();
     const mats = new Set<THREE.Material>();
     root.traverse((o) => { for (const m of ([] as THREE.Material[]).concat((o as THREE.Mesh).material ?? [])) mats.add(m); });
@@ -157,7 +157,12 @@ export class TexPacker {
       users.get(t)!.push({ m, k });
       if (m.transparent || m.alphaTest > 0) alpha.add(t);
     }
+    const area = (t: THREE.Texture) => { const i = t.image as { width?: number; height?: number } | null; return (i?.width ?? 0) * (i?.height ?? 0) + 4e5; };
+    let all = 0, done = 0;
+    for (const t of users.keys()) all += area(t);
     for (const [t, us] of users) {
+      onDone(done / all);
+      done += area(t);
       if (!this.kind || alpha.has(t) || !this.takes(t)) continue;
       const c = this.made.get(t) ?? await this.pack(t).catch((e) => { console.warn('texpack:', e); return null; });
       if (!c) continue;
@@ -219,16 +224,19 @@ export class TexPacker {
         gl.readPixels(0, y0, cw, y1 - y0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         gl.disable(gl.SCISSOR_TEST);
-        const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
-        gl.flush();
-        renderer.resetState();
-        if (n > 4096) for (let i = 0; i < 2000; i++) {
-          await (i ? new Promise((r) => setTimeout(r, 1)) : pause());
-          const st = gl.clientWaitSync(done, 0, 0);
-          if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) break;
-          if (st === gl.WAIT_FAILED) break;
+        if (hurried()) { renderer.resetState(); if (n > 4096) await settle(gl); }
+        else {
+          const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+          gl.flush();
+          renderer.resetState();
+          if (n > 4096) for (let i = 0; i < 2000; i++) {
+            await (i ? new Promise((r) => setTimeout(r, 1)) : pause());
+            const st = gl.clientWaitSync(done, 0, 0);
+            if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) break;
+            if (st === gl.WAIT_FAILED) break;
+          }
+          gl.deleteSync(done);
         }
-        gl.deleteSync(done);
         renderer.state.activeTexture(gl.TEXTURE0);
         renderer.state.bindTexture(gl.TEXTURE_2D, packed);
         gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pbo);
@@ -251,7 +259,9 @@ export class TexPacker {
   }
 }
 
-/** A decoded picture that is on the graphics card is not needed in memory any more. */
+/** Is it on the graphics card already (packed or sent before)? */
+export const onCard = (renderer: THREE.WebGLRenderer, t: THREE.Texture) => !!(renderer.properties.get(t) as { __webglTexture?: WebGLTexture }).__webglTexture;
+
 /**
  * A texture to the card, a strip of rows at a time (a 4K picture in one go held the page for up to 0.1 s: a hitch if the game is
  * already on). The same calls three.js makes, so the same picture; what is no plain picture goes the ordinary way.
@@ -283,6 +293,7 @@ export async function sendTexture(renderer: THREE.WebGLRenderer, t: THREE.Textur
   await pause();
 }
 
+/** A decoded picture that is on the graphics card is not needed in memory any more. */
 export function freeImage(t: THREE.Texture) {
   const i = t.image as unknown;
   if (typeof ImageBitmap === 'function' && i instanceof ImageBitmap) i.close();

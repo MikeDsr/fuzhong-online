@@ -11,7 +11,7 @@ import { loadProfile, saveProfile } from './profile';
 import { Adaptive, TIER_NAME, TierWatch, chooseTier, probeGpu, tierCfg } from './tier';
 import { FloorReflection } from './reflect';
 import { TexPacker, freeImage } from './texpack';
-import { breather, frameDrawn, InFlight, settle } from './pace';
+import { breather, frameDrawn, InFlight, pause as pauseWork, settle, startUp } from './pace';
 import { LOD, Lods } from './lod';
 import { LocalAccounts } from './account';
 import { Annex, turnGates } from './annex';
@@ -157,8 +157,9 @@ function paintUnseen() {
 
 async function boot() {
   const painted = paintUnseen();
-  // one bar for everything: 0-90 % = bytes downloaded over all files (manifest.json has their real
-  // sizes), the rest = unpacking the models and preparing the scene
+  startUp(true);                                        // (pace.ts: nothing is played yet, so no waiting between the steps)
+  // one bar for everything, by the time things take: the download's share is what it takes against what the unpacking took here the last time
+  // (owner 2026-12-30: with 0-90 % for the download the bar ran to 93 % and stood there)
   let shown = 0;
   const progress = (f: number, text?: string) => {
     shown = Math.max(shown, Math.min(1, f));             // never backwards, never past 100 %
@@ -167,35 +168,51 @@ async function boot() {
     if (text) $('loadtext').textContent = text;
   };
   const mb = (n: number) => (n / 1048576).toFixed(1);
+  const UNPACK = 'fz-unpack-v1';
+  let last = 0, from = performance.now(), share = 0.5;
+  try { last = Number(localStorage.getItem(UNPACK)); } catch { /* no storage: the usual time */ }
+  const unpack = last > 500 && last < 60000 ? last : 8000;
   const dl = await Downloads.open((loaded, total) => {
-    if (loaded < total) progress(0.9 * loaded / total, `正在下载校园 ${mb(loaded)} / ${mb(total)} MB`);
+    const takes = (performance.now() - from) * total / Math.max(1, loaded);
+    share = Math.min(0.9, Math.max(0.05, takes / (takes + unpack)));
+    if (loaded < total) progress(share * loaded / total, `正在下载校园 ${mb(loaded)} / ${mb(total)} MB`);
   }, quality.tier);
   const get = file = (rel: string) => dl.get(rel);
   await intro.first;                                    // the book's first page before the big files (at most 6 s)
+  from = performance.now();
   dl.startAll();
   void intro.all.then(() => dl.release());
   const campus = dl.manifest.scene === 'campus';
-  const scene = world.load(campus ? 'assets/campus' : 'assets/gate', get, (s) => {
-    if (s === 'decode') progress(0.9, '正在展开校园模型…');
-    else progress(0.93, '正在铺设校园…');
+  let unpacks = 0;
+  const after = (f: number, text?: string) => progress(share + (1 - share) * f, text);        // (f: how much of the unpacking is done)
+  const scene = world.load(campus ? 'assets/campus' : 'assets/gate', get, (f) => {
+    if (!f) unpacks = performance.now();
+    after(0.8 * f, f < 0.18 ? '正在展开校园模型…' : f < 0.38 ? '正在铺设校园…' : '正在给校园上色…');
   }, dl.sceneFile);
   if (campus) {
-    // trees and map download alongside; they are placed once the scene is in
+    // trees, map and people alongside: the campus itself waits for the graphics card much of the time
     const map = minimap.load(dl.json('assets/campus/map.json')).catch(() => {});
-    await scene;
-    progress(0.95, '正在种树…');
-    placeCourts(world.courts);                          // (before the NPCs: they stand on it)
-    await Promise.all([loadTrees(world.scene, world.colliders, get, world.lods), map]);
+    const trees = loadTrees(world.scene, world.colliders, get, world.lods);
+    // NPCs: they need the walkable grid; without it (an old bake) the campus is simply empty
+    const people = (async () => {
+      if (/[?&]npc=0/.test(location.search)) return;     // (?npc=0: an empty campus, for screenshot checks)
+      try {
+        const n = await Nav.load(get);
+        placeCourts((await dl.json('assets/campus/bake.json').catch(() => ({}))).courts);      // (before the NPCs: they stand on it)
+        await pauseWork();
+        crowd = new Crowd(world.scene, nav = n, world.lods);
+      } catch (e) { console.warn('no NPCs:', e); }
+    })();
+    await Promise.all([scene, trees, map, people]);
+    after(0.8, '正在种树…');
+    if (!crowd) placeCourts(world.courts);
+    huntCall();
     minimap.moveLabel('篮球场', (HOOP.court[0] + HOOP.free[0]) / 2);
     grass = new Grass(renderer, world.scene, tier.grass);
-    // NPCs: they need the walkable grid; without it (an old bake) the campus is simply empty
-    if (!/[?&]npc=0/.test(location.search)) {          // (?npc=0: an empty campus, for screenshot checks)
-      try { nav = await Nav.load(get); crowd = new Crowd(world.scene, nav, world.lods); huntCall(); } catch (e) { console.warn('no NPCs:', e); }
-    }
   } else {
     await scene;
   }
-  progress(0.98, '马上就到…');
+  after(0.86, '马上就到…');
   await new Promise((r) => setTimeout(r, 30));          // let the text show before the busy step
   if (tier.skyCube) world.bakeSky(tier.skyCube);
   // every texture to the graphics card now, not the first time it comes into view (that was a hitch
@@ -214,6 +231,7 @@ async function boot() {
   // the shaders, and a few frames drawn behind the opening: the first frame waits for every one of them (2-3 s), and that
   // wait used to come just as one stood at the gate (owner 2026-12-22)
   await Promise.race([shaders(world.scene), new Promise((r) => setTimeout(r, 8000))]);
+  startUp(false);
   ready = true;
   await frames(4);
   painted();
@@ -221,6 +239,7 @@ async function boot() {
   const again = paintUnseen();
   setTimeout(again, 1200);
   progress(1, '欢迎回来');
+  try { localStorage.setItem(UNPACK, String(Math.round(performance.now() - unpacks))); } catch { /* no storage */ }
   dl.pruneCache();
   if (campus) for (const rel of Object.keys(dl.manifest.later ?? {})) void dl.get(rel).catch(() => {});
   void frames(2).then(() => interiors(campus, dl)).catch((e) => console.warn('interiors:', e)).then(() => { unpacking = false; insidesIn(); });

@@ -10,22 +10,40 @@ export function frameDrawn(walking: boolean) { drawn = walking ? performance.now
 const playing = () => performance.now() - drawn < 300;
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/**
+ * While the loading page is up nothing is played, so the start-up work only steps aside for a moment: a message to oneself instead of a timer
+ * (timers are never shorter than 4 ms, and there are thousands of steps), and two pictures may be on their way to the graphics card instead of
+ * waiting for each (owner 2026-12-30: the bar stood at 93 % for 7-16 s; most of it was this waiting).
+ */
+let hurry = false;
+export function startUp(on: boolean) { hurry = on; }
+export const hurried = () => hurry;
+const channel = new MessageChannel(), waiting: (() => void)[] = [];
+channel.port1.onmessage = () => waiting.shift()?.();
+const soon = () => new Promise<void>((r) => { waiting.push(r); channel.port2.postMessage(0); });
+
 /** Lets the page draw and answer before the next piece of work. */
 export async function pause() {
+  if (hurry) return soon();
   if (playing()) await Promise.race([new Promise<void>((r) => requestAnimationFrame(() => r())), later(100)]);
   await later(0);                                        // (after the frame, not in it)
 }
 
 /** Until the graphics card has done what it was sent (at most half a second): else pictures and models pile up there, and the first frames wait. */
-export async function settle(gl: WebGL2RenderingContext) {
+export async function settle(gl: WebGL2RenderingContext, most = hurry ? 2 : 0) {
   const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   if (!done) return;
   gl.flush();
+  sent.push(done);
   const t = performance.now();
-  do await pause();
-  while (performance.now() - t < 500 && gl.clientWaitSync(done, 0, 0) === gl.TIMEOUT_EXPIRED);
-  gl.deleteSync(done);
+  await pause();
+  for (; ;) {
+    while (sent.length && gl.clientWaitSync(sent[0], 0, 0) !== gl.TIMEOUT_EXPIRED) gl.deleteSync(sent.shift()!);
+    if (sent.length <= most || performance.now() - t > 500) break;
+    await (hurry ? later(1) : pause());
+  }
 }
+const sent: WebGLSync[] = [];
 
 /** Pauses only when the work has gone on for longer than its share since the last pause. */
 export function breather() {

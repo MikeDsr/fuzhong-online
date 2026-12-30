@@ -9,7 +9,7 @@ import { chunkMeshes } from './chunk';
 import { breather, pause, settle } from './pace';
 import { PERF_OFF } from './perf';
 import { portals } from './portal';
-import { freeImage, sendTexture, type TexPacker } from './texpack';
+import { freeImage, onCard, sendTexture, type TexPacker } from './texpack';
 import { flat, still, type Lods } from './lod';
 import { Dorm, dormSeats, frameMatrix, type DormMeta } from './dorm';
 
@@ -256,9 +256,9 @@ export class World {
 
   /**
    * dir: 'assets/campus' or 'assets/gate'; sceneFile: the tier's model in it. get(file) gives a file's bytes (src/loader.ts: all start-up
-   * downloads run side by side and feed one loading bar). onStage reports the steps after the download.
+   * downloads run side by side and feed one loading bar). onDone: how much of the work after the download is done (0..1, by the time it takes).
    */
-  async load(dir: string, get: (rel: string) => Promise<ArrayBuffer>, onStage: (s: 'decode' | 'setup') => void = () => {},
+  async load(dir: string, get: (rel: string) => Promise<ArrayBuffer>, onDone: (f: number) => void = () => {},
     sceneFile = `${dir}/scene.glb`) {
     const draco = new DRACOLoader().setDecoderPath('./draco/');
     const loader = new GLTFLoader().setDRACOLoader(draco);
@@ -266,17 +266,21 @@ export class World {
       .then((b) => JSON.parse(new TextDecoder().decode(b))).catch(() => ({}));
     this.courts = meta.courts;
     const glb = await get(sceneFile);               // scene.glb, or scene_low.glb for the 低 tier (src/tier.ts)
-    onStage('decode');
+    onDone(0);
     const gltf = await loader.parseAsync(glb, `./${dir}/`);
-    onStage('setup');
+    onDone(0.18);
     const root = gltf.scene;
     this.scene.add(root);
     const { staticGeos, doorObjs } = await this.prepare(root, meta, dir, get);
+    onDone(0.28);
     // the tables on the canteen's roof terrace (three.js box; the paving lies at 8.604): not stepped onto, like the
     // classrooms' desks. They are baked in one mesh with other things, so they are told apart by place.
     const terrace = dir.endsWith('/campus') ? this.takeBox(staticGeos, new THREE.Box3(
       new THREE.Vector3(-159.0, 8.606, -81), new THREE.Vector3(-142.6, 9.7, -70.5))) : null;
-    this.staticCollider = this.mergeCollider(staticGeos);
+    // (its search tree is built in a thread of its own while the pictures go to the card)
+    const merged = await join(staticGeos, breather()), tree = treeFor(merged).then((t) => { (merged as any).boundsTree = t; });
+    this.staticCollider = new THREE.Mesh(merged);
+    this.staticCollider.visible = false;
     this.colliders.push({ mesh: this.staticCollider, static: true });
     if (dir.endsWith('/campus')) this.plugSideDoor();
     if (terrace) this.colliders.push({ mesh: this.mergeCollider([terrace]), furniture: true });
@@ -284,7 +288,9 @@ export class World {
     if (dir.endsWith('/campus')) this.canteenLetters(root);
     if (!PERF_OFF) this.batchDoors(root, this.doors);                     // (the gym's street doors alone were 80 draw calls)
     if (!PERF_OFF) await chunkMeshes(root, 40, 1e6, 20000);               // (performance: pieces out of view are skipped)
-    await this.upload(root);                                              // (models too: sent when first seen, they held up the walk)
+    onDone(0.38);
+    await this.upload(root, (f) => onDone(0.38 + 0.6 * f));                // (models too: sent when first seen, they held up the walk)
+    await tree;
     void this.lods?.add(root);
     still(root);
     if (!PERF_OFF) portals.add(root);
@@ -669,6 +675,11 @@ export class World {
         mesh.material = new THREE.MeshBasicMaterial({
           map, lightMap, lightMapIntensity: s * Math.PI, fog: true,
         });
+        // printed boards lie 4-5 mm before their panels: without the log depth buffer (中 / 低) the card could not tell them apart from
+        // ~100 m on, and the row east of the track flickered (owner 2026-12-30). A few steps of depth nearer; that is all it takes
+        if (outside && !this.renderer.capabilities.logarithmicDepthBuffer && /stand_board|stand_mural|court_boards/.test(name)) {
+          Object.assign(mesh.material, { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -4 });
+        }
         if (outside) shade(mesh.material as THREE.MeshBasicMaterial);
       } else if (name.startsWith('vbaked')) {
         mesh.material = new THREE.MeshBasicMaterial({ vertexColors: true, color: hdr, fog: true });
@@ -762,8 +773,8 @@ export class World {
   }
 
   /** Textures to the graphics card now, one at a time. */
-  private async upload(root: THREE.Object3D) {
-    await this.packer?.packAll(root);
+  private async upload(root: THREE.Object3D, onDone: (f: number) => void = () => {}) {
+    await this.packer?.packAll(root, (f) => onDone(0.8 * f));
     const all = new Set<THREE.Texture>();
     root.traverse((c) => {
       const m = (c as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
@@ -771,7 +782,12 @@ export class World {
       if (m?.lightMap) all.add(m.lightMap);
     });
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    for (const t of all) { await sendTexture(this.renderer, t); freeImage(t); await settle(gl); }
+    // (those just packed are there already: waiting for the card after each of them took 5 s in all)
+    let n = 0;
+    for (const t of all) {
+      if (!onCard(this.renderer, t)) { await sendTexture(this.renderer, t); freeImage(t); await settle(gl); }
+      onDone(this.packer ? 0.8 : 0.8 * ++n / all.size);
+    }
     let sent = 0;                                          // (bytes of models since the card was last waited for)
     // the models too, one at a time (drawn once into a single pixel): all at once on the first step into the building was a hitch
     const rt = new THREE.WebGLRenderTarget(1, 1), s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(), seen = new Set<THREE.BufferGeometry>();
@@ -781,7 +797,9 @@ export class World {
     const list: THREE.Mesh[] = [];
     root.traverse((o) => { if ((o as THREE.Mesh).isMesh) list.push(o as THREE.Mesh); });
     const breathe = breather();
+    let k = 0;
     for (const o of list) {
+      onDone(0.8 + 0.2 * k++ / list.length);
       const b = o as unknown as THREE.BatchedMesh;
       if (b.isBatchedMesh) { const ball = new THREE.Sphere(); for (let i = 0; i < b.instanceCount; i++) b.getBoundingSphereAt(b.getGeometryIdAt(i), ball); }
       if (seen.has(o.geometry) || !o.geometry.attributes.position) continue;
